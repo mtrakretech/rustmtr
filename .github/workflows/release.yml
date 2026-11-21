@@ -85,6 +85,14 @@ jobs:
           Start-Sleep -Seconds 15
           if ($p.HasExited) { Write-Error "app with extension exited early"; exit 1 }
           Stop-Process -Id $p.Id -Force
+          $rtf = "exttest\ExtTest\data\extensions_runtime.json"
+          if (!(Test-Path $rtf)) { Write-Error "WebView2 extension list was never received"; exit 1 }
+          Get-Content $rtf | Out-Host
+          $rt = Get-Content $rtf -Raw | ConvertFrom-Json
+          $u = $rt.extensions | Where-Object store_id -eq "ddkjiahejlhfcafbddmgiahcphecmpfh"
+          if (!$u.runtime_id) { Write-Error "uBlock not matched to a WebView2 extension"; exit 1 }
+          if ($u.popup -notlike "chrome-extension://$($u.runtime_id)/*") { Write-Error "popup URL does not use the real id"; exit 1 }
+          Write-Host "OK: popup opens at $($u.popup)"
           Write-Host "OK: $($e.name) installed, popup $($e.popup)"
 
       - name: Test bulk create

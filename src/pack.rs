@@ -116,7 +116,7 @@ pub fn cli() -> Result<(), String> {
                 let dir = PathBuf::from(val(&a)?);
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&crate::ext::list(&dir)).unwrap_or_default()
+                    serde_json::to_string_pretty(&crate::ext::list(&dir, &[])).unwrap_or_default()
                 );
                 return Ok(());
             }

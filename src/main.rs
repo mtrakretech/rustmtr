@@ -11,6 +11,7 @@ mod ext;
 mod gui;
 mod pack;
 mod runtime;
+mod wv2;
 
 fn main() {
     match config::read_embedded() {

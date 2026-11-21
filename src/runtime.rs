@@ -57,6 +57,14 @@ enum UserEvent {
     },
     Menu(MenuEvent),
     Tray(TrayIconEvent),
+    /// Real extension ids/states reported by WebView2.
+    RtExts(Vec<crate::wv2::RtExt>),
+    /// Extension downloaded/unpacked (folder, settings entry) → register with WebView2.
+    ExtInstalled(Result<(PathBuf, String), String>),
+    /// WebView2 finished adding an extension.
+    ExtAdded(Result<crate::wv2::RtExt, String>, String),
+    /// Something changed (enable/remove done) → refresh from WebView2.
+    ExtsChanged,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -93,6 +101,11 @@ enum Action {
     ExtPopup(String),
     ExtOptions(String),
     ExtToggle(String),
+    ExtRemove(String),
+    ExtStore(String),
+    ExtFolder(String),
+    ExtMenu(String),
+    Manage,
     Autostart,
     Shortcut,
     Settings,
@@ -327,7 +340,7 @@ function render(s) {
     const t = s.tabs.find(t => t.active) || {};
     $('tabs').innerHTML = `<div class="title">${esc(t.title)}</div>`;
   }
-  $('exts').innerHTML = s.exts.map(e => `<div class="b ${e.enabled?'':'off'}" data-ext="${e.id}" title="${esc(e.name)}${e.enabled?(e.popup?'':' (no popup)'):' (disabled)'}">
+  $('exts').innerHTML = s.exts.map(e => `<div class="b ${e.enabled?'':'off'}" data-ext="${e.id}" title="${esc(e.name)}${e.enabled?'':' (disabled)'} — right-click for options">
       ${e.icon?`<img src="${e.icon}">`:'🧩'}</div>`).join('');
   $('pin').className = 'b' + (s.pinned ? ' on' : '');
   $('pin').title = (s.pinned ? 'Unpin' : 'Pin on top') + ' (Ctrl+Shift+P)';
@@ -336,13 +349,16 @@ document.addEventListener('mousedown', e => {
   const c = e.target.closest('[data-close]'); if (c) { send('close:' + c.dataset.close); return; }
   const t = e.target.closest('[data-id]');
   if (t) { if (e.button === 1) send('close:' + t.dataset.id); else send('tab:' + t.dataset.id); return; }
-  const x = e.target.closest('[data-ext]'); if (x) { send('ext:' + x.dataset.ext); return; }
+  const x = e.target.closest('[data-ext]'); if (x) { if (e.button === 0) send('ext:' + x.dataset.ext); return; }
   if (e.target.closest('#add')) send('newtab:');
   else if (e.target.closest('#pin')) send('pin');
   else if (e.target.closest('#menu')) send('menu');
 });
 document.addEventListener('dblclick', e => { if (!e.target.closest('.tab,.b')) send('newtab:'); });
-document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const x = e.target.closest('[data-ext]'); if (x) send('extmenu:' + x.dataset.ext);
+});
 send('ready');
 </script></body></html>"##;
 
@@ -516,7 +532,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         let _ = std::fs::write(&log, ext_errors.join("\n"));
     }
     let ext_dir = data_dir.join("extensions");
-    let exts: Vec<ExtInfo> = ext::list(&data_dir);
+    let mut exts: Vec<ExtInfo> = ext::list(&data_dir, &cfg.disabled_extensions);
 
     let state_file: PathBuf = data_dir.join("window.json");
     let session_file: PathBuf = data_dir.join("session.json");
@@ -672,23 +688,24 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let m_pin = CheckMenuItem::new("Pin on top\tCtrl+Shift+P", true, cfg.always_on_top, None);
     let m_reload = MenuItem::new("Reload\tCtrl+R", true, None);
     let m_ext = Submenu::new("Extensions", true);
-    if exts.is_empty() {
-        let _ = m_ext.append(&MenuItem::new(
-            "No extensions — add links in settings",
-            false,
-            None,
-        ));
-    }
+    let m_manage = MenuItem::new("Manage extensions…", true, None);
+    actions.insert(m_manage.id().clone(), Action::Manage);
+    let _ = m_ext.append(&m_manage);
+    let _ = m_ext.append(&PredefinedMenuItem::separator());
+    let mut ext_checks: HashMap<String, CheckMenuItem> = HashMap::new();
     for e in &exts {
         let sub = Submenu::new(&e.name, true);
-        let open = MenuItem::new("Open", e.enabled && e.popup.is_some(), None);
-        let opts = MenuItem::new("Options", e.enabled && e.options.is_some(), None);
-        let toggle = CheckMenuItem::new("Enabled (restarts app)", true, e.enabled, None);
+        let open = MenuItem::new("Open", e.popup.is_some() || e.options.is_some(), None);
+        let opts = MenuItem::new("Options", e.options.is_some(), None);
+        let toggle = CheckMenuItem::new("Enabled", true, e.enabled, None);
+        let remove = MenuItem::new("Remove", true, None);
         actions.insert(open.id().clone(), Action::ExtPopup(e.id.clone()));
         actions.insert(opts.id().clone(), Action::ExtOptions(e.id.clone()));
         actions.insert(toggle.id().clone(), Action::ExtToggle(e.id.clone()));
-        let _ = sub.append_items(&[&open, &opts, &toggle]);
+        actions.insert(remove.id().clone(), Action::ExtRemove(e.id.clone()));
+        let _ = sub.append_items(&[&open, &opts, &toggle, &remove]);
         let _ = m_ext.append(&sub);
+        ext_checks.insert(e.id.clone(), toggle);
     }
     let m_auto = CheckMenuItem::new(
         "Start with Windows",
@@ -776,6 +793,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut pinned = cfg.always_on_top;
     let mut popups: Vec<(tao::window::Window, WebView)> = vec![];
     let mut disabled = cfg.disabled_extensions.clone();
+    let mut ext_entries = cfg.extensions.clone();
+    let mut rt_synced = false;
+    let mut manage: Option<(Window, WebView)> = None;
+    let mut manage_status = String::new();
 
     event_loop.run(
         move |event, target: &EventLoopWindowTarget<UserEvent>, control_flow| {
@@ -788,9 +809,14 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 Event::WindowEvent {
                     window_id, event, ..
                 } if window_id != main_id => match event {
-                    WindowEvent::CloseRequested => popups.retain(|(w, _)| w.id() != window_id),
+                    WindowEvent::CloseRequested => {
+                    popups.retain(|(w, _)| w.id() != window_id);
+                    if manage.as_ref().map(|(w, _)| w.id()) == Some(window_id) {
+                        manage = None;
+                    }
+                }
                     WindowEvent::Resized(_) => {
-                        if let Some((w, v)) = popups.iter().find(|(w, _)| w.id() == window_id) {
+                        if let Some((w, v)) = popups.iter().chain(manage.iter()).find(|(w, _)| w.id() == window_id) {
                             let (pw, ph) = win_size(w);
                             let _ = v.set_bounds(rect(0.0, 0.0, pw, ph));
                         }
@@ -861,7 +887,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     UserEvent::Ipc { tab, msg } => {
                         let (cmd, arg) = msg.split_once(':').unwrap_or((msg.as_str(), ""));
                         match cmd {
-                            "ready" => render(&bar, &window, &cfg, &tabs, active, pinned, &exts),
+                            "ready" => {
+                            render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                            if !rt_synced {
+                                rt_synced = true;
+                                let p = proxy.clone();
+                                let _ = crate::wv2::list(&tabs[0].view, move |v| {
+                                    let _ = p.send_event(UserEvent::RtExts(v));
+                                });
+                            }
+                        }
                             "info" => {
                                 if let (Some(id), Ok((title, url, icon))) =
                                     (tab, serde_json::from_str::<(String, String, String)>(arg))
@@ -927,6 +962,29 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             }
                             "external" => open_external(arg),
                             "ext" => todo.push(Action::ExtPopup(arg.to_string())),
+                        "extmenu" => todo.push(Action::ExtMenu(arg.to_string())),
+                        // ---- Manage extensions window ----
+                        "m_ready" => render_manage(&manage, &exts, &manage_status),
+                        "m_toggle" => todo.push(Action::ExtToggle(arg.to_string())),
+                        "m_open" => todo.push(Action::ExtPopup(arg.to_string())),
+                        "m_options" => todo.push(Action::ExtOptions(arg.to_string())),
+                        "m_remove" => todo.push(Action::ExtRemove(arg.to_string())),
+                        "m_store" => todo.push(Action::ExtStore(arg.to_string())),
+                        "m_folder" => todo.push(Action::ExtFolder(arg.to_string())),
+                        "m_add" => {
+                            let item = arg.trim().to_string();
+                            if ext::parse_id(&item).is_none() && !Path::new(&item).exists() {
+                                manage_status = "✖ Paste a Chrome Web Store link, an extension id, or a folder/.crx path".into();
+                            } else {
+                                manage_status = "Installing…".into();
+                                let (p, dir) = (proxy.clone(), ext_dir.clone());
+                                std::thread::spawn(move || {
+                                    let r = ext::install_one(&item, &dir).map(|path| (path, item));
+                                    let _ = p.send_event(UserEvent::ExtInstalled(r));
+                                });
+                            }
+                            render_manage(&manage, &exts, &manage_status);
+                        }
                             "pin" => todo.push(Action::Pin),
                             "settings" => todo.push(Action::Settings),
                             "menu" => {
@@ -971,7 +1029,75 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             _ => {}
                         }
                     }
-                    UserEvent::Menu(e) => {
+                    UserEvent::RtExts(rt) => {
+                    for e in exts.iter_mut() {
+                        let m = rt
+                            .iter()
+                            .find(|r| r.id == e.id)
+                            .or_else(|| rt.iter().find(|r| r.name.eq_ignore_ascii_case(&e.name)))
+                            .or_else(|| rt.iter().find(|r| r.name.to_lowercase().contains(&e.name.to_lowercase())));
+                        if let Some(r) = m {
+                            e.rt_id = Some(r.id.clone());
+                            if r.enabled != e.enabled {
+                                let _ = crate::wv2::set_enabled(&tabs[0].view, &r.id, e.enabled, || {});
+                            }
+                        }
+                    }
+                    // Diagnostics: what WebView2 really loaded and which popup URL we'll open.
+                    let diag: Vec<_> = exts
+                        .iter()
+                        .map(|e| serde_json::json!({
+                            "name": e.name, "store_id": e.id, "runtime_id": e.rt_id,
+                            "enabled": e.enabled, "popup": e.popup_url(), "options": e.options_url()
+                        }))
+                        .collect();
+                    let all: Vec<_> = rt.iter().map(|r| serde_json::json!({"id": r.id, "name": r.name, "enabled": r.enabled})).collect();
+                    let _ = std::fs::write(
+                        data_dir.join("extensions_runtime.json"),
+                        serde_json::to_string_pretty(&serde_json::json!({ "extensions": diag, "webview2": all })).unwrap_or_default(),
+                    );
+                    render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                    render_manage(&manage, &exts, &manage_status);
+                }
+                UserEvent::ExtsChanged => {
+                    let p = proxy.clone();
+                    let _ = crate::wv2::list(&tabs[0].view, move |v| {
+                        let _ = p.send_event(UserEvent::RtExts(v));
+                    });
+                }
+                UserEvent::ExtInstalled(r) => match r {
+                    Ok((path, item)) => {
+                        let p = proxy.clone();
+                        let item2 = item.clone();
+                        if let Err(e) = crate::wv2::add(&tabs[0].view, &path, move |res| {
+                            let _ = p.send_event(UserEvent::ExtAdded(res, item2));
+                        }) {
+                            manage_status = format!("✖ {e}");
+                            render_manage(&manage, &exts, &manage_status);
+                        }
+                    }
+                    Err(e) => {
+                        manage_status = format!("✖ {e}");
+                        render_manage(&manage, &exts, &manage_status);
+                    }
+                },
+                UserEvent::ExtAdded(r, item) => {
+                    match r {
+                        Ok(rt) => {
+                            if !ext_entries.iter().any(|x| x.trim() == item.trim()) {
+                                ext_entries.push(item);
+                                let _ = patch_settings(serde_json::json!({ "extensions": ext_entries }));
+                            }
+                            manage_status = format!("✔ Added {}", rt.name);
+                        }
+                        Err(e) => manage_status = format!("✖ WebView2 could not load it: {e}"),
+                    }
+                    let keep: Vec<Option<String>> = exts.iter().map(|e| e.rt_id.clone()).collect();
+                    let _ = keep;
+                    exts = ext::list(&data_dir, &disabled);
+                    let _ = proxy.send_event(UserEvent::ExtsChanged);
+                }
+                UserEvent::Menu(e) => {
                         if let Some(a) = actions.get(&e.id).cloned() {
                             todo.push(a);
                         }
@@ -1029,9 +1155,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             continue;
                         };
                         let url = if is_opts {
-                            e.options.clone()
+                            e.options_url()
                         } else {
-                            e.popup.clone().or(e.options.clone())
+                            e.popup_url().or(e.options_url())
                         };
                         let Some(url) = url else { continue };
                         // Extension UI in a small window centred over the app.
@@ -1071,17 +1197,129 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     Action::ExtToggle(id) => {
-                        if disabled.contains(&id) {
+                    if let Some(e) = exts.iter_mut().find(|e| e.id == id) {
+                        e.enabled = !e.enabled;
+                        let on = e.enabled;
+                        if on {
                             disabled.retain(|d| d != &id);
-                        } else {
-                            disabled.push(id);
+                        } else if !disabled.contains(&id) {
+                            disabled.push(id.clone());
                         }
-                        let _ =
-                            patch_settings(serde_json::json!({ "disabled_extensions": disabled }));
-                        save_window(&state_file, &window, zoom);
-                        restart();
+                        let _ = patch_settings(serde_json::json!({ "disabled_extensions": disabled }));
+                        if let Some(c) = ext_checks.get(&id) {
+                            c.set_checked(on);
+                        }
+                        let rt = e.rt_id.clone().unwrap_or_else(|| e.id.clone());
+                        let p = proxy.clone();
+                        let _ = crate::wv2::set_enabled(&tabs[0].view, &rt, on, move || {
+                            let _ = p.send_event(UserEvent::ExtsChanged);
+                        });
+                        manage_status = format!("{} {}", if on { "Enabled" } else { "Disabled" }, e.name);
+                        render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                        render_manage(&manage, &exts, &manage_status);
                     }
-                    Action::Autostart => {
+                }
+                Action::ExtRemove(id) => {
+                    if let Some(i) = exts.iter().position(|e| e.id == id) {
+                        let e = exts.remove(i);
+                        let rt = e.rt_id.clone().unwrap_or_else(|| e.id.clone());
+                        let _ = crate::wv2::remove(&tabs[0].view, &rt, || {});
+                        let _ = std::fs::remove_dir_all(ext_dir.join(&e.folder));
+                        ext_entries.retain(|x| !ext::entry_matches(x, &e.id, &e.folder));
+                        disabled.retain(|d| d != &e.id);
+                        let _ = patch_settings(serde_json::json!({
+                            "extensions": ext_entries, "disabled_extensions": disabled
+                        }));
+                        popups.retain(|(w, _)| w.title() != e.name);
+                        manage_status = format!("Removed {}", e.name);
+                        render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                        render_manage(&manage, &exts, &manage_status);
+                    }
+                }
+                Action::ExtStore(id) => {
+                    if let Some(u) = exts.iter().find(|e| e.id == id).and_then(|e| e.store.clone()) {
+                        open_external(&u);
+                    }
+                }
+                Action::ExtFolder(id) => {
+                    if let Some(e) = exts.iter().find(|e| e.id == id) {
+                        open_external(&ext_dir.join(&e.folder).display().to_string());
+                    }
+                }
+                Action::ExtMenu(id) => {
+                    #[cfg(windows)]
+                    if let Some(e) = exts.iter().find(|e| e.id == id) {
+                        use tao::platform::windows::WindowExtWindows;
+                        use tray_icon::menu::ContextMenu;
+                        let m = Menu::new();
+                        let title = MenuItem::new(&e.name, false, None);
+                        let open = MenuItem::new("Open", e.enabled && (e.popup.is_some() || e.options.is_some()), None);
+                        let opts = MenuItem::new("Options", e.enabled && e.options.is_some(), None);
+                        let toggle = CheckMenuItem::new("Enabled", true, e.enabled, None);
+                        let remove = MenuItem::new("Remove extension", true, None);
+                        let store = MenuItem::new("Open in Chrome Web Store", e.store.is_some(), None);
+                        let folder = MenuItem::new("Show extension folder", true, None);
+                        let manage_it = MenuItem::new("Manage extensions…", true, None);
+                        for (it, a) in [
+                            (open.id(), Action::ExtPopup(id.clone())),
+                            (opts.id(), Action::ExtOptions(id.clone())),
+                            (toggle.id(), Action::ExtToggle(id.clone())),
+                            (remove.id(), Action::ExtRemove(id.clone())),
+                            (store.id(), Action::ExtStore(id.clone())),
+                            (folder.id(), Action::ExtFolder(id.clone())),
+                            (manage_it.id(), Action::Manage),
+                        ] {
+                            actions.insert(it.clone(), a);
+                        }
+                        let (x1, x2, x3) = (
+                            PredefinedMenuItem::separator(),
+                            PredefinedMenuItem::separator(),
+                            PredefinedMenuItem::separator(),
+                        );
+                        let _ = m.append_items(&[
+                            &title, &x1, &open, &opts, &toggle, &x2, &store, &folder, &remove, &x3, &manage_it,
+                        ]);
+                        unsafe {
+                            m.show_context_menu_for_hwnd(window.hwnd() as _, None);
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    let _ = id;
+                }
+                Action::Manage => {
+                    if let Some((w, _)) = &manage {
+                        w.set_visible(true);
+                        w.set_focus();
+                    } else {
+                        let (pw, ph) = (640.0, 560.0);
+                        let scale = window.scale_factor();
+                        let wpos = window.outer_position().unwrap_or_default().to_logical::<f64>(scale);
+                        let (ww, wh) = win_size(&window);
+                        if let Ok(mw) = WindowBuilder::new()
+                            .with_title(format!("{} — Extensions", cfg.name))
+                            .with_inner_size(LogicalSize::new(pw, ph))
+                            .with_position(LogicalPosition::new(
+                                wpos.x + ((ww - pw) / 2.0).max(0.0),
+                                wpos.y + ((wh - ph) / 2.0).max(0.0),
+                            ))
+                            .with_always_on_top(pinned)
+                            .build(target)
+                        {
+                            let c = Ctx { cfg: &cfg, proxy: &proxy, ext_dir: &ext_dir, internal: &internal };
+                            let p = proxy.clone();
+                            let b = base_builder(&mut web, &c)
+                                .with_html(MANAGE_HTML)
+                                .with_bounds(rect(0.0, 0.0, pw, ph))
+                                .with_ipc_handler(move |req| {
+                                    let _ = p.send_event(UserEvent::Ipc { tab: None, msg: req.body().clone() });
+                                });
+                            if let Ok(v) = build_child(b, &mw) {
+                                manage = Some((mw, v));
+                            }
+                        }
+                    }
+                }
+                Action::Autostart => {
                         set_autostart(&cfg.name, !autostart_enabled(&cfg.name));
                         m_auto.set_checked(autostart_enabled(&cfg.name));
                     }
@@ -1105,6 +1343,66 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         },
     );
 }
+
+fn render_manage(manage: &Option<(Window, WebView)>, exts: &[ExtInfo], status: &str) {
+    if let Some((_, v)) = manage {
+        let st = serde_json::json!({ "exts": exts, "status": status });
+        let _ = v.evaluate_script(&format!("render({st})"));
+    }
+}
+
+const MANAGE_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1f1f1f;--mut:#667;--line:#e3e5e8;--acc:#e2862a;--err:#d93025;--ok:#188038}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1c1f;--card:#26272b;--tx:#e8eaed;--mut:#9aa0a6;--line:#36373b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:13.5px "Segoe UI",system-ui,sans-serif}
+.wrap{padding:18px}h2{margin:0 0 12px;font-size:17px}
+.add{display:flex;gap:8px;margin-bottom:6px}
+input{flex:1;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--tx);font:inherit;outline:none}
+input:focus{border-color:var(--acc)}
+button{font:inherit;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--tx);cursor:pointer}
+button:hover{border-color:var(--acc)}.primary{background:var(--acc);border-color:var(--acc);color:#111;font-weight:600}
+.status{min-height:20px;margin:4px 0 12px;color:var(--mut);font-size:12.5px}
+.ext{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);background:var(--card);border-radius:12px;margin-bottom:8px}
+.ext img{width:32px;height:32px}.ico{width:32px;height:32px;display:grid;place-items:center;font-size:22px}
+.meta{flex:1;min-width:0}.name{font-weight:600}.id{font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ext.off img{filter:grayscale(1);opacity:.45}.btns{display:flex;gap:6px}
+.sw{position:relative;width:38px;height:22px;flex:none;cursor:pointer}
+.sw input{display:none}.sl{position:absolute;inset:0;background:#9aa0a6;border-radius:22px;transition:.15s}
+.sl:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+.sl{background:var(--acc)}.sw input:checked+.sl:before{transform:translateX(16px)}
+.empty{color:var(--mut);text-align:center;padding:30px}
+</style></head><body><div class="wrap">
+<h2>🧩 Extensions</h2>
+<div class="add"><input id="link" placeholder="Paste Chrome Web Store link or extension id, then Add"><button class="primary" id="add">Add</button></div>
+<div class="status" id="status"></div>
+<div id="list"></div>
+</div><script>
+const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
+const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function render(s) {
+  $('status').textContent = s.status || '';
+  $('status').style.color = (s.status||'').startsWith('✖') ? 'var(--err)' : (s.status||'').startsWith('✔') ? 'var(--ok)' : '';
+  $('list').innerHTML = s.exts.length ? s.exts.map(e => `<div class="ext ${e.enabled?'':'off'}">
+    ${e.icon ? `<img src="${e.icon}">` : '<div class="ico">🧩</div>'}
+    <div class="meta"><div class="name">${esc(e.name)}</div><div class="id">${esc(e.rt_id || e.id)}</div></div>
+    <div class="btns">
+      ${(e.popup||e.options) ? `<button data-a="open" data-id="${e.id}" ${e.enabled?'':'disabled'}>Open</button>` : ''}
+      ${e.options ? `<button data-a="options" data-id="${e.id}" ${e.enabled?'':'disabled'}>Options</button>` : ''}
+      ${e.store ? `<button data-a="store" data-id="${e.id}" title="Chrome Web Store">↗</button>` : ''}
+      <button data-a="folder" data-id="${e.id}" title="Show folder">📁</button>
+      <button data-a="remove" data-id="${e.id}" title="Remove">🗑</button>
+    </div>
+    <label class="sw" title="Enable / disable"><input type="checkbox" data-t="${e.id}" ${e.enabled?'checked':''}><span class="sl"></span></label>
+  </div>`).join('') : '<div class="empty">No extensions yet — paste a Chrome Web Store link above.</div>';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]'); if (b) send('m_' + b.dataset.a + ':' + b.dataset.id);
+});
+document.addEventListener('change', e => { if (e.target.dataset.t) send('m_toggle:' + e.target.dataset.t); });
+$('add').onclick = () => { const v = $('link').value.trim(); if (v) { send('m_add:' + v); $('link').value = ''; } };
+$('link').addEventListener('keydown', e => { if (e.key === 'Enter') $('add').click(); });
+send('m_ready');
+</script></body></html>"##;
 
 fn layout(window: &Window, tabs: &[Tab], bar: &Option<WebView>, top: f64) {
     let (w, h) = win_size(window);

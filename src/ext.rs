@@ -67,29 +67,56 @@ fn download_crx(id: &str) -> Result<Vec<u8>, String> {
 
 /// Install every listed extension under `<data>/extensions` (enabled, loaded by WebView2) or
 /// `<data>/extensions_off` (disabled). Unlisted ones are removed. Errors are non-fatal.
-pub fn sync(list: &[String], disabled: &[String], data_dir: &Path) -> Vec<String> {
+pub fn sync(list: &[String], _disabled: &[String], data_dir: &Path) -> Vec<String> {
     let on = data_dir.join("extensions");
-    let off = data_dir.join("extensions_off");
     let _ = std::fs::create_dir_all(&on);
-    let _ = std::fs::create_dir_all(&off);
-    // Gather everything into `on`, then move disabled ones out.
+    // v0.4.0 moved disabled extensions to extensions_off; enable/disable is now done live
+    // through WebView2, so everything lives in one folder.
+    let off = data_dir.join("extensions_off");
     if let Ok(rd) = std::fs::read_dir(&off) {
         for e in rd.flatten() {
             let _ = std::fs::rename(e.path(), on.join(e.file_name()));
         }
     }
-    let errors = install(list, &on);
-    for id in disabled {
-        let p = on.join(id);
-        if p.exists() {
-            let _ = std::fs::remove_dir_all(off.join(id));
-            let _ = std::fs::rename(&p, off.join(id));
-        }
-    }
-    errors
+    let _ = std::fs::remove_dir_all(&off);
+    install(list, &on, true)
 }
 
-fn install(list: &[String], ext_dir: &Path) -> Vec<String> {
+/// Install a single extension (link / id / path) without touching the others.
+/// Returns its folder.
+pub fn install_one(item: &str, ext_dir: &Path) -> Result<PathBuf, String> {
+    let _ = std::fs::create_dir_all(ext_dir);
+    if let Some(e) = install(&[item.to_string()], ext_dir, false)
+        .into_iter()
+        .next()
+    {
+        return Err(e);
+    }
+    let local = Path::new(item.trim());
+    let dest = if local.exists() {
+        ext_dir.join(format!(
+            "local_{}",
+            local
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "local".into())
+        ))
+    } else {
+        ext_dir.join(parse_id(item).ok_or("not an extension link or id")?)
+    };
+    Ok(dest)
+}
+
+/// Does a settings entry (link / id / path) refer to this extension?
+pub fn entry_matches(entry: &str, id: &str, folder: &str) -> bool {
+    parse_id(entry).as_deref() == Some(id)
+        || Path::new(entry.trim())
+            .file_stem()
+            .map(|s| format!("local_{}", s.to_string_lossy()) == folder)
+            .unwrap_or(false)
+}
+
+fn install(list: &[String], ext_dir: &Path, prune: bool) -> Vec<String> {
     let mut errors = vec![];
     let mut wanted: Vec<PathBuf> = vec![];
 
@@ -142,6 +169,9 @@ fn install(list: &[String], ext_dir: &Path) -> Vec<String> {
     }
 
     // Remove extensions that were taken out of the list.
+    if !prune {
+        return errors;
+    }
     if let Ok(rd) = std::fs::read_dir(ext_dir) {
         for e in rd.flatten() {
             let p = e.path();
@@ -269,6 +299,32 @@ pub struct ExtInfo {
     /// Icon as a data: URL (for the toolbar).
     pub icon: Option<String>,
     pub enabled: bool,
+    /// Folder name under data\extensions.
+    pub folder: String,
+    /// Id WebView2 actually assigned (filled at runtime; popups use this).
+    pub rt_id: Option<String>,
+    /// Chrome Web Store page (for store extensions).
+    pub store: Option<String>,
+}
+
+impl ExtInfo {
+    fn page(&self, url: &Option<String>) -> Option<String> {
+        let u = url.clone()?;
+        Some(match &self.rt_id {
+            Some(rt) => u.replacen(
+                &format!("chrome-extension://{}/", self.id),
+                &format!("chrome-extension://{rt}/"),
+                1,
+            ),
+            None => u,
+        })
+    }
+    pub fn popup_url(&self) -> Option<String> {
+        self.page(&self.popup)
+    }
+    pub fn options_url(&self) -> Option<String> {
+        self.page(&self.options)
+    }
 }
 
 fn localized(dir: &Path, m: &serde_json::Value, s: &str) -> String {
@@ -333,6 +389,12 @@ fn info(dir: &Path, enabled: bool) -> Option<ExtInfo> {
         };
         Some(format!("data:{mime};base64,{}", b64(&bytes)))
     });
+    let folder = dir
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    let store = parse_id(&folder).map(|i| format!("https://chromewebstore.google.com/detail/{i}"));
     Some(ExtInfo {
         name: localized(dir, &m, m["name"].as_str().unwrap_or("Extension")),
         id,
@@ -340,22 +402,26 @@ fn info(dir: &Path, enabled: bool) -> Option<ExtInfo> {
         options,
         icon,
         enabled,
+        folder,
+        rt_id: None,
+        store,
     })
 }
 
 /// All installed extensions (enabled first).
-pub fn list(data_dir: &Path) -> Vec<ExtInfo> {
+pub fn list(data_dir: &Path, disabled: &[String]) -> Vec<ExtInfo> {
     let mut out = vec![];
-    for (folder, enabled) in [("extensions", true), ("extensions_off", false)] {
-        if let Ok(rd) = std::fs::read_dir(data_dir.join(folder)) {
-            let mut dirs: Vec<_> = rd
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .collect();
-            dirs.sort();
-            out.extend(dirs.iter().filter_map(|d| info(d, enabled)));
-        }
+    if let Ok(rd) = std::fs::read_dir(data_dir.join("extensions")) {
+        let mut dirs: Vec<_> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        out.extend(dirs.iter().filter_map(|d| info(d, true)));
+    }
+    for e in &mut out {
+        e.enabled = !disabled.contains(&e.id);
     }
     out
 }
