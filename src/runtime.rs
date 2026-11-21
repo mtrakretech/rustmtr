@@ -371,7 +371,6 @@ send('ready');
 struct Ctx<'a> {
     cfg: &'a AppConfig,
     proxy: &'a EventLoopProxy<UserEvent>,
-    ext_dir: &'a Path,
     internal: &'a [String],
 }
 
@@ -395,8 +394,6 @@ fn base_builder<'a>(web: &'a mut WebContext, c: &Ctx) -> WebViewBuilder<'a> {
                 "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=OverlayScrollbar",
             );
     }
-    #[cfg(not(windows))]
-    let _ = c.ext_dir;
     b
 }
 
@@ -645,7 +642,6 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         let c = Ctx {
             cfg: &cfg,
             proxy: &proxy,
-            ext_dir: &ext_dir,
             internal: &internal,
         };
         let (w, h) = win_size(&window);
@@ -858,7 +854,6 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             let c = Ctx {
                                 cfg: &cfg,
                                 proxy: &proxy,
-                                ext_dir: &ext_dir,
                                 internal: &internal,
                             };
                             let (w, h) = win_size(&window);
@@ -1241,7 +1236,6 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             let c = Ctx {
                                 cfg: &cfg,
                                 proxy: &proxy,
-                                ext_dir: &ext_dir,
                                 internal: &internal,
                             };
                             let b = base_builder(&mut web, &c)
@@ -1361,7 +1355,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             .with_always_on_top(pinned)
                             .build(target)
                         {
-                            let c = Ctx { cfg: &cfg, proxy: &proxy, ext_dir: &ext_dir, internal: &internal };
+                            let c = Ctx { cfg: &cfg, proxy: &proxy, internal: &internal };
                             let p = proxy.clone();
                             let b = base_builder(&mut web, &c)
                                 .with_html(MANAGE_HTML)
