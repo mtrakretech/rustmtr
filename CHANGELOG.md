@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.0 — 2026-11-21
+- **GUI packer**: double-click `rustpake.exe` → form with URL, name, icon picker, presets, options, Launch / Show in folder
+- Apps saved to the Desktop by default
+- Console window auto-closes when the GUI is opened from Explorer
+- `--cli` flag for the text-mode prompt
+- CI smoke-tests the GUI too
+
 ## v0.1.1 — 2026-11-21
 - README: download link, quick start, tested benchmarks (621 ms pack, 2.5 MB exe)
 - Version bump

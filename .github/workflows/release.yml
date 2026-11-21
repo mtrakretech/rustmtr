@@ -60,6 +60,15 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "OK: app stayed running and created its persistent profile"
 
+      - name: Smoke test packer GUI
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\rustpake.exe -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { Write-Error "GUI exited early (code $($p.ExitCode))"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "OK: packer GUI opened"
+
       - uses: actions/upload-artifact@v4
         with:
           name: rustpake-windows

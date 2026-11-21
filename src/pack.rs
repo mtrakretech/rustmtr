@@ -6,7 +6,7 @@ const HELP: &str = r#"rustpake — turn any URL into a fast desktop app (Rust + 
 
 USAGE:
     rustpake <URL> [OPTIONS]
-    rustpake                     (interactive mode — asks for URL and name)
+    rustpake                     (opens the GUI)
 
 OPTIONS:
     -n, --name <NAME>            App name (default: derived from the domain)
@@ -31,6 +31,7 @@ OPTIONS:
         --multi-instance         Allow more than one window/process
         --no-context-menu        Disable right-click menu
         --devtools               Enable DevTools (Ctrl+Shift+I)
+        --cli                    Text-mode interactive packer (no GUI)
     -h, --help                   Show this help
     -V, --version                Show version
 
@@ -45,6 +46,12 @@ IN-APP SHORTCUTS:
 pub fn cli() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
+        return crate::gui::run().or_else(|e| {
+            eprintln!("GUI failed ({e}), falling back to text mode");
+            interactive()
+        });
+    }
+    if args.len() == 1 && args[0] == "--cli" {
         return interactive();
     }
     let mut cfg = AppConfig::default();
@@ -95,7 +102,11 @@ pub fn cli() -> Result<(), String> {
         }
     }
     let url = url.ok_or("missing URL (see --help)")?;
-    build(cfg, url, name, icon, out)
+    let icon = match icon {
+        Some(p) => Some(image::open(&p).map_err(|e| format!("icon {}: {e}", p.display()))?),
+        None => None,
+    };
+    build(cfg, url, name, icon, out).map(|_| ())
 }
 
 fn interactive() -> Result<(), String> {
@@ -114,18 +125,18 @@ fn interactive() -> Result<(), String> {
     let mut cfg = AppConfig::default();
     cfg.tray = tray.eq_ignore_ascii_case("y");
     let out = std::env::current_dir().map_err(|e| e.to_string())?;
-    let r = build(cfg, url, (!name.is_empty()).then_some(name), None, out);
+    let r = build(cfg, url, (!name.is_empty()).then_some(name), None, out).map(|_| ());
     pause_if_double_clicked();
     r
 }
 
-fn build(
+pub fn build(
     mut cfg: AppConfig,
     url: String,
     name: Option<String>,
-    icon: Option<PathBuf>,
+    icon: Option<image::DynamicImage>,
     out: PathBuf,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let started = std::time::Instant::now();
     let url = if url.contains("://") {
         url
@@ -137,8 +148,8 @@ fn build(
     cfg.url = url;
 
     // ---- icon -------------------------------------------------------------------------------
-    let img = match &icon {
-        Some(p) => Some(image::open(p).map_err(|e| format!("icon {}: {e}", p.display()))?),
+    let img = match icon {
+        Some(i) => Some(i),
         None => fetch_favicon(&host),
     };
     if let Some(img) = &img {
@@ -198,7 +209,7 @@ fn build(
         started.elapsed().as_millis()
     );
     println!("  profile/login data: {}", cfg.data_dir().display());
-    Ok(())
+    Ok(target)
 }
 
 fn fetch_favicon(host: &str) -> Option<image::DynamicImage> {

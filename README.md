@@ -22,7 +22,16 @@ Grab `rustpake.exe` (the packer) and a ready-made `Telegram.exe` from the
 .\Telegram.exe
 ```
 
-Double-click `rustpake.exe` with no arguments for an interactive prompt.
+### No terminal? Use the GUI
+
+**Double-click `rustpake.exe`** → a window opens:
+
+1. Paste a URL (or click a preset: Telegram, WhatsApp, ChatGPT, Claude, Gmail, YouTube)
+2. Name it, optionally click the icon box to choose your own icon
+3. Tick options (tray, maximized, always-on-top…) — *Advanced* has size, zoom, user agent, custom CSS
+4. Click **⚡ Create app** → the `.exe` lands on your Desktop → **▶ Launch** or **📁 Show in folder**
+
+Command line still works exactly the same when you pass arguments; `rustpake --cli` gives the old text prompt.
 
 ## Benchmarks (tested)
 
