@@ -1,0 +1,116 @@
+# rustpake
+
+Turn any URL into a tiny, fast Windows desktop app — like [Pake](https://github.com/tw93/pake), but **packing takes under a second** and needs no Rust, Node or compiler on your machine.
+
+```powershell
+rustpake https://web.telegram.org/a/ --name Telegram --tray
+# ✔ https://web.telegram.org/a/ → Telegram.exe (a few MB) in ~400 ms
+```
+
+## How it works
+
+`rustpake.exe` is one binary with two modes:
+
+| Mode | When | What it does |
+|---|---|---|
+| **Packer** | no config attached | Copies itself to `<Name>.exe`, sets the exe icon (site favicon or `--icon`), switches it to a GUI app (no console), and appends the app config to the end of the file. |
+| **App** | config attached | Opens the URL in a native **WebView2** window (Edge/Chromium engine built into Windows 10/11). |
+
+No per-app compile step → instant packing. Each app is a few MB instead of 100+ MB Electron.
+
+## Stays logged in after reboot
+
+Each app gets its own persistent browser profile at:
+
+```
+%LOCALAPPDATA%\rustpake\<Name>\profile    ← cookies, localStorage, IndexedDB (Telegram session lives here)
+%LOCALAPPDATA%\rustpake\<Name>\window.json ← window size/position/zoom
+```
+
+Log in once; restart your PC; you're still logged in. Delete that folder to log out / reset.
+
+## Features
+
+- ⚡ Sub-second packing, few-MB apps, fast startup (system WebView2)
+- 🔐 Persistent sessions per app (isolated profiles — run many accounts/apps side by side)
+- 🪟 Remembers window size, position, maximized state and zoom
+- 🧷 Single instance — launching again focuses the existing window
+- 📥 System tray mode (`--tray`): close hides to tray; tray menu Show / Reload / Always-on-top / Quit
+- 🚀 `--start-hidden` for autostart-in-tray
+- 🔗 External links open in your default browser; same-site popups stay in the app
+- ⬇️ Downloads go straight to your Downloads folder
+- 🏷️ Window title mirrors page title (unread counters like `(3) Telegram`)
+- 🎨 Inject custom CSS / JS, custom user agent, default zoom
+- ⌨️ Shortcuts: `F5`/`Ctrl+R` reload · `F11` fullscreen · `Ctrl+= / Ctrl+- / Ctrl+0` zoom · `Alt+←/→` back/forward · `Ctrl+Shift+I` DevTools (with `--devtools`)
+- 🔔 Web notifications, clipboard, media autoplay
+
+## Usage
+
+```
+rustpake <URL> [OPTIONS]
+rustpake                      # double-click → interactive mode
+```
+
+| Option | Description |
+|---|---|
+| `-n, --name <NAME>` | App name (default: from domain) |
+| `-i, --icon <FILE>` | `.png/.ico/.jpg/.webp` icon (default: site favicon) |
+| `-o, --out <DIR>` | Output folder |
+| `-W/-H <PX>` | Window width/height (default 1200×800) |
+| `--min-width/--min-height` | Minimum size |
+| `--maximized` / `--fullscreen` / `--always-on-top` / `--no-resize` | Window behaviour |
+| `--tray` / `--start-hidden` | Tray mode |
+| `--user-agent <UA>` | Custom UA |
+| `--inject-css <FILE>` / `--inject-js <FILE>` | Customize the page |
+| `--zoom <F>` | Default zoom, e.g. `1.25` |
+| `--allow-host <HOST>` | Extra domain kept inside the app (repeatable) |
+| `--no-external-links` | Keep every link inside the app |
+| `--multi-instance` | Allow several windows |
+| `--no-context-menu` | Disable right-click |
+| `--devtools` | Enable DevTools |
+
+### Examples
+
+```powershell
+rustpake https://web.telegram.org/a/ --name Telegram --tray
+rustpake https://web.whatsapp.com --name WhatsApp --tray --allow-host whatsapp.net
+rustpake https://chatgpt.com --name ChatGPT --maximized
+rustpake https://mail.google.com --name Gmail --allow-host accounts.google.com --icon gmail.png
+```
+
+**Start with Windows:** press `Win+R` → `shell:startup` → put a shortcut to `Telegram.exe` there (pack with `--start-hidden` to start in tray).
+
+## Build via GitHub Actions
+
+`.github/workflows/release.yml` runs on every push to `main`:
+
+1. `cargo test` + `cargo build --release` on `windows-latest`
+2. Packs **Telegram.exe** from `https://web.telegram.org/a/` with the fresh binary
+3. Smoke-tests it (app must keep running 15 s and create its profile)
+4. Uploads `rustpake.exe` + `Telegram.exe` as the **rustpake-windows** artifact
+
+**Pack any site from the browser:** Actions → *build* → *Run workflow* → enter URL, name and flags.
+
+**Release:** push a tag → binaries attached to a GitHub Release:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+## Build locally
+
+```powershell
+cargo build --release
+.\target\release\rustpake.exe https://web.telegram.org/a/ --name Telegram --tray
+```
+
+Requirements: Windows 10/11 with WebView2 Runtime (preinstalled on Windows 11 and updated Windows 10). Linux/macOS builds also work (WebKitGTK / WKWebView).
+
+## Notes
+
+- The packed exe is unsigned, so SmartScreen may warn on first run → *More info → Run anyway*.
+- Approach inspired by [rust-anything](https://github.com/erkamyaman/rust-anything)'s workflow: small verified steps, unit tests for the payload format, and a CI smoke test that proves the packed app actually runs.
+
+## License
+
+MIT

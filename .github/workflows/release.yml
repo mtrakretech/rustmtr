@@ -1,0 +1,73 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL to pack"
+        default: "https://web.telegram.org/a/"
+      name:
+        description: "App name"
+        default: "Telegram"
+      flags:
+        description: "Extra flags (e.g. --tray --maximized)"
+        default: "--tray"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build release
+        run: cargo build --release --locked
+
+      - name: Pack apps
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\rustpake.exe dist\rustpake.exe
+          $url   = "${{ github.event.inputs.url }}";   if (-not $url)   { $url = "https://web.telegram.org/a/" }
+          $name  = "${{ github.event.inputs.name }}";  if (-not $name)  { $name = "Telegram" }
+          $flags = "${{ github.event.inputs.flags }}"; if (-not $flags) { $flags = "--tray" }
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          & dist\rustpake.exe $url --name $name -o dist @($flags -split ' ' | Where-Object { $_ })
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Write-Host "Packed in $($sw.ElapsedMilliseconds) ms"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Smoke test packed app
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist\*.exe | Where-Object Name -ne 'rustpake.exe' | Select-Object -First 1
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Error "app exited early (code $($p.ExitCode))"; exit 1 }
+          $profile = Join-Path $env:LOCALAPPDATA "rustpake"
+          Get-ChildItem -Recurse -Depth 2 $profile | Select-Object -First 15 FullName
+          Stop-Process -Id $p.Id -Force
+          Write-Host "OK: app stayed running and created its persistent profile"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustpake-windows
+          path: dist/*.exe
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
+          generate_release_notes: true
