@@ -250,6 +250,7 @@ const PAGE_JS: &str = r#"
     else if (c && e.shiftKey && (k === 'P' || k === 'p')) { e.preventDefault(); send('pin'); }
     else if (c && k === ',') { e.preventDefault(); send('settings'); }
     else if (c && (k === 't' || k === 'T')) { e.preventDefault(); send('newtab:'); }
+    else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); send('address'); }
     else if (c && (k === 'w' || k === 'W')) { e.preventDefault(); send('closetab'); }
     else if (c && k === 'Tab') { e.preventDefault(); send(e.shiftKey ? 'prevtab' : 'nexttab'); }
   }, true);
@@ -324,21 +325,52 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 .b:hover{background:var(--hov);color:var(--tx)}.b img{width:18px;height:18px}.b.on{color:var(--acc);background:var(--hov)}
 .b.off img{filter:grayscale(1);opacity:.4}
 .sep{width:1px;height:18px;background:var(--hov);margin:0 2px}
+.tabs .b{flex:none}
+.ab{display:none;flex:1;gap:6px;align-items:center;min-width:0}.bar.editing .tabs{display:none}.bar.editing .ab{display:flex}
+.ab input#abin{flex:1;min-width:0;height:28px;border-radius:8px;border:1px solid var(--acc);background:var(--tab);color:var(--tx);padding:0 10px;font:inherit;outline:none}
+.ab label{display:flex;gap:4px;align-items:center;color:var(--mut);white-space:nowrap;cursor:pointer}
+.ab label input{accent-color:var(--acc)}
+.ab button{height:28px;border:0;border-radius:8px;padding:0 10px;background:var(--hov);color:var(--tx);font:inherit;cursor:pointer}
+.ab button[type=submit]{background:var(--acc);color:#111;font-weight:600}
 </style></head><body><div class="bar">
 <div class="b" id="back" title="Back (Alt+←)">←</div><div class="b" id="fwd" title="Forward (Alt+→)">→</div><div class="b" id="reload" title="Reload (F5)">⟳</div>
-<div class="tabs" id="tabs"></div><div class="b" id="add" title="New tab (Ctrl+T)">＋</div>
+<div class="b" id="addr" title="Address / change link (Ctrl+L)">🌐</div>
+<div class="tabs" id="tabs"></div>
+<form class="ab" id="ab"><input id="abin" spellcheck="false" autocomplete="off">
+  <label title="Also open this page for new tabs (＋)"><input type="checkbox" id="abnt"> New tab page</label>
+  <button type="submit">Go</button><button type="button" id="abx">✕</button></form>
 <div class="sep"></div><div id="exts" style="display:flex;gap:2px"></div>
 <div class="b" id="pin" title="Pin on top (Ctrl+Shift+P)">📌</div>
 <div class="b" id="menu" title="Menu">⋮</div></div>
 <script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
 const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let newTab = '', cur = '';
+function setNewTab(u) { newTab = u; $('tabs').querySelector('#add') && ($('add').title = 'New tab: ' + u + ' (right-click to change)'); }
+function edit(mode) {
+  $('abin').value = mode === 'newtab' ? newTab : cur;
+  $('abnt').checked = mode === 'newtab';
+  document.querySelector('.bar').classList.add('editing');
+  $('abin').focus(); $('abin').select();
+}
+function stopEdit() { document.querySelector('.bar').classList.remove('editing'); }
+$('ab').onsubmit = e => {
+  e.preventDefault();
+  let u = $('abin').value.trim(); if (!u) return stopEdit();
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = (u.includes('.') && !u.includes(' ')) ? 'https://' + u : 'https://www.google.com/search?q=' + encodeURIComponent(u);
+  if ($('abnt').checked) send('setnewtab:' + u);
+  if (!$('abnt').checked || $('abin').value.trim() !== newTab) send('go:' + u);
+  stopEdit();
+};
+$('abx').onclick = stopEdit;
+$('abin').addEventListener('keydown', e => { if (e.key === 'Escape') stopEdit(); });
 function render(s) {
-  $('add').style.display = s.tabs_enabled ? '' : 'none';
+  const act = s.tabs.find(t => t.active); cur = act ? act.url : '';
   if (s.tabs_enabled) {
-    $('tabs').innerHTML = s.tabs.map(t => `<div class="tab ${t.active?'on':''}" data-id="${t.id}" title="${esc(t.title)}">
+    $('tabs').innerHTML = s.tabs.map(t => `<div class="tab ${t.active?'on':''}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
       <img src="${esc(t.icon)}" onerror="this.style.visibility='hidden'"><span>${esc(t.title||'New tab')}</span>
-      ${s.tabs.length>1?`<div class="x" data-close="${t.id}">×</div>`:''}</div>`).join('');
+      ${s.tabs.length>1?`<div class="x" data-close="${t.id}">×</div>`:''}</div>`).join('') +
+      `<div class="b" id="add" title="New tab: ${esc(newTab)} (right-click to change)">＋</div>`;
   } else {
     const t = s.tabs.find(t => t.active) || {};
     $('tabs').innerHTML = `<div class="title">${esc(t.title)}</div>`;
@@ -353,16 +385,21 @@ document.addEventListener('mousedown', e => {
   const t = e.target.closest('[data-id]');
   if (t) { if (e.button === 1) send('close:' + t.dataset.id); else send('tab:' + t.dataset.id); return; }
   const x = e.target.closest('[data-ext]'); if (x) { if (e.button === 0) send('ext:' + x.dataset.ext); return; }
-  if (e.target.closest('#add')) send('newtab:');
+  if (e.target.closest('#ab')) return;
+  if (e.target.closest('#addr')) { e.preventDefault(); edit('url'); return; }
+  if (e.target.closest('#add')) { if (e.button === 0) send('newtab:'); return; }
   else if (e.target.closest('#pin')) send('pin');
   else if (e.target.closest('#back')) send('back');
   else if (e.target.closest('#fwd')) send('forward');
   else if (e.target.closest('#reload')) send('reload');
   else if (e.target.closest('#menu')) send('menu');
 });
-document.addEventListener('dblclick', e => { if (!e.target.closest('.tab,.b')) send('newtab:'); });
+document.addEventListener('dblclick', e => { if (!e.target.closest('.tab,.b,#ab')) send('newtab:'); });
+window.addEventListener('message', () => {});
 document.addEventListener('contextmenu', e => {
+  if (e.target.closest('#ab')) return;
   e.preventDefault();
+  if (e.target.closest('#add')) { edit('newtab'); return; }
   const x = e.target.closest('[data-ext]'); if (x) send('extmenu:' + x.dataset.ext);
 });
 send('ready');
@@ -797,6 +834,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut disabled = cfg.disabled_extensions.clone();
     let mut ext_entries = cfg.extensions.clone();
     let mut rt_synced = false;
+    let mut new_tab_url = cfg
+        .new_tab_url
+        .clone()
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| cfg.url.clone());
     let mut pending_loads: usize = 0;
     let mut load_errors: Vec<String> = ext_errors.clone();
     let mut manage: Option<(Window, WebView)> = None;
@@ -892,6 +934,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         match cmd {
                             "ready" => {
                             render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                            if let Some(b) = &bar {
+                                let _ = b.evaluate_script(&format!("setNewTab({})", serde_json::to_string(&new_tab_url).unwrap_or_default()));
+                            }
                             if !rt_synced {
                                 rt_synced = true;
                                 // Register each extension with WebView2 ourselves so we get its
@@ -968,13 +1013,32 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             }
                             "newtab" => {
                                 let url = if arg.is_empty() {
-                                    cfg.url.clone()
+                                    new_tab_url.clone()
                                 } else {
                                     arg.to_string()
                                 };
                                 let _ = proxy.send_event(UserEvent::NewTab(url));
                             }
                             "external" => open_external(arg),
+                        "address" => {
+                            if let Some(b) = &bar {
+                                let _ = b.focus();
+                                let _ = b.evaluate_script("edit('url')");
+                            }
+                        }
+                        "go" if !arg.is_empty() => {
+                            if let Some(t) = tabs.get(active) {
+                                let _ = t.view.load_url(arg);
+                                let _ = t.view.focus();
+                            }
+                        }
+                        "setnewtab" if !arg.is_empty() => {
+                            new_tab_url = arg.to_string();
+                            let _ = patch_settings(serde_json::json!({ "new_tab_url": new_tab_url }));
+                            if let Some(b) = &bar {
+                                let _ = b.evaluate_script(&format!("setNewTab({})", serde_json::to_string(&new_tab_url).unwrap_or_default()));
+                            }
+                        }
                         "back" | "forward" => {
                             if let Some(t) = tabs.get(active) {
                                 let _ = t.view.evaluate_script(if cmd == "back" { "history.back()" } else { "history.forward()" });
@@ -1177,7 +1241,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         window.set_focus();
                     }
                     Action::NewTab => {
-                        let _ = proxy.send_event(UserEvent::NewTab(cfg.url.clone()));
+                        let _ = proxy.send_event(UserEvent::NewTab(new_tab_url.clone()));
                     }
                     Action::CloseTab => {
                         let _ = proxy.send_event(UserEvent::Ipc {
@@ -1488,7 +1552,7 @@ fn render(
             "tabs_enabled": cfg.tabs,
             "pinned": pinned,
             "tabs": tabs.iter().enumerate().map(|(i, t)| serde_json::json!({
-                "id": t.id, "title": t.title, "icon": t.icon, "active": i == active
+                "id": t.id, "title": t.title, "icon": t.icon, "url": t.url, "active": i == active
             })).collect::<Vec<_>>(),
             "exts": exts,
         });

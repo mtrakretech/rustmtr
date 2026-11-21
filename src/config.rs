@@ -50,6 +50,8 @@ pub struct AppConfig {
     pub toolbar: bool,
     /// Allow several tabs in one window (tab group).
     pub tabs: bool,
+    /// Page opened by ＋ / Ctrl+T. Empty = `url`.
+    pub new_tab_url: Option<String>,
     /// Tabs opened on first launch (tab group). Empty = just `url`.
     pub tab_urls: Vec<String>,
     /// Reopen the tabs that were open last time.
@@ -90,6 +92,7 @@ impl Default for AppConfig {
             built_with: String::new(),
             toolbar: true,
             tabs: true,
+            new_tab_url: None,
             tab_urls: vec![],
             restore_tabs: true,
             icon_png: None,

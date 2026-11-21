@@ -106,7 +106,8 @@ the other PC is already logged in, so treat that folder like a password. Leave i
 - **Tabs**: `＋`, `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, middle-click a tab to close. Open tabs come back next launch.
 - **Links**: right-click a link → *Open link in new tab / Open in browser / Copy link address*;
   middle-click or `Ctrl+click` opens a new tab. Links to other sites open in your browser.
-- **← → ⟳**: back, forward, reload.
+- **← → ⟳ 🌐**: back, forward, reload, address bar (`Ctrl+L`) to change the tab's link.
+- **＋ new tab** opens `new_tab_url` (default: the app's URL). Right-click ＋ to change it.
 - **Extension buttons**: click to open the extension's popup (e.g. uBlock's on/off switch) in a small
   window centred over the app. **Right-click** for Open · Options · Enabled ✓ · Web Store · folder ·
   Remove · Manage extensions… (enable/disable is instant, no restart).

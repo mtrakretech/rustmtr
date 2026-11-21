@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.1 — 2026-11-21
+- ＋ sits right after the last tab (like Chrome)
+- **Address bar**: 🌐 button or `Ctrl+L` / `F6` — edit the current tab's URL (or type a search)
+- **New tab page**: right-click ＋ (or tick "New tab page" in the address bar) to change what ＋ /
+  `Ctrl+T` opens — saved as `new_tab_url` in the app JSON
+- No build warnings
+
 ## v0.5.0 — 2026-11-21
 - **Extensions really load now**: registered through the WebView2 API (v0.4 relied on a path that
   silently failed). Popups open at the real extension id; load errors are logged.
