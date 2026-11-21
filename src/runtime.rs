@@ -72,6 +72,15 @@ fn open_external(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
+/// Open the app's JSON settings in Notepad (changes apply on next launch).
+fn open_settings(path: Option<&std::path::Path>) {
+    let Some(p) = path else { return };
+    #[cfg(windows)]
+    let _ = std::process::Command::new("notepad").arg(p).spawn();
+    #[cfg(not(windows))]
+    open_external(&p.display().to_string());
+}
+
 /// "Registrable-ish" domain: last two labels (web.telegram.org → telegram.org).
 fn base_domain(host: &str) -> String {
     let p: Vec<&str> = host.split('.').collect();
@@ -111,6 +120,7 @@ const SHORTCUTS_JS: &str = r#"
     else if (e.altKey && k === 'ArrowLeft') { e.preventDefault(); history.back(); }
     else if (e.altKey && k === 'ArrowRight') { e.preventDefault(); history.forward(); }
     else if (c && e.shiftKey && (k === 'I' || k === 'i')) { e.preventDefault(); send('devtools'); }
+    else if (c && k === ',') { e.preventDefault(); send('settings'); }
   }, true);
   // Mirror page title / unread counters ("(3) Telegram") into the window title.
   const t = () => send('title:' + document.title);
@@ -122,6 +132,20 @@ const SHORTCUTS_JS: &str = r#"
 pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = cfg.data_dir();
     std::fs::create_dir_all(&data_dir)?;
+    let settings = crate::config::settings_path();
+    if let Some(sp) = &settings {
+        if !sp.exists() {
+            let _ = crate::config::write_settings(&cfg, sp);
+        }
+    }
+    let ext_dir = data_dir.join("extensions");
+    let ext_errors = crate::ext::sync(&cfg.extensions, &ext_dir);
+    let log = data_dir.join("extensions.log");
+    if ext_errors.is_empty() {
+        let _ = std::fs::remove_file(&log);
+    } else {
+        let _ = std::fs::write(&log, ext_errors.join("\n"));
+    }
     let state_file: PathBuf = data_dir.join("window.json");
     let mut state: WindowState = std::fs::read(&state_file)
         .ok()
@@ -257,6 +281,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     {
         use wry::WebViewBuilderExtWindows;
         builder = builder
+            .with_browser_extensions_enabled(true)
+            .with_extensions_path(&ext_dir)
             .with_default_context_menus(!cfg.disable_context_menu)
             .with_browser_accelerator_keys(cfg.devtools)
             // Faster startup / less background work.
@@ -291,6 +317,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let item_show = MenuItem::new(format!("Show {}", cfg.name), true, None);
     let item_reload = MenuItem::new("Reload", true, None);
     let item_top = MenuItem::new("Toggle always on top", true, None);
+    let item_settings = MenuItem::new("Edit settings…", true, None);
+    let item_data = MenuItem::new("Open data folder", true, None);
     let item_quit = MenuItem::new("Quit", true, None);
     let _tray = if cfg.tray {
         let menu = Menu::new();
@@ -298,6 +326,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             &item_show,
             &item_reload,
             &item_top,
+            &PredefinedMenuItem::separator(),
+            &item_settings,
+            &item_data,
             &PredefinedMenuItem::separator(),
             &item_quit,
         ]);
@@ -360,6 +391,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         w.set_focus();
     };
 
+    let data_dir_s = data_dir.display().to_string();
     let name = cfg.name.clone();
     let tray_enabled = cfg.tray;
     let mut zoom = state.zoom;
@@ -403,6 +435,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         let _ = webview.zoom(zoom);
                         save(&window, zoom);
                     }
+                    "settings" => open_settings(settings.as_deref()),
                     "devtools" => {
                         if cfg.devtools {
                             webview.open_devtools();
@@ -422,6 +455,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     } else if e.id == *item_top.id() {
                         on_top = !on_top;
                         window.set_always_on_top(on_top);
+                    } else if e.id == *item_settings.id() {
+                        open_settings(settings.as_deref());
+                    } else if e.id == *item_data.id() {
+                        open_external(&data_dir_s);
                     } else if e.id == *item_quit.id() {
                         save(&window, zoom);
                         *control_flow = ControlFlow::Exit;

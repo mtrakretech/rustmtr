@@ -40,6 +40,8 @@ struct Req {
     external_links: bool,
     devtools: bool,
     no_context_menu: bool,
+    portable: bool,
+    extensions: String,
 }
 
 enum UserEvent {
@@ -84,6 +86,13 @@ fn do_build(r: Req) -> Result<PathBuf, String> {
         external_links: r.external_links,
         devtools: r.devtools,
         disable_context_menu: r.no_context_menu,
+        portable: r.portable,
+        extensions: r
+            .extensions
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
         ..Default::default()
     };
     let icon = match r.icon {
@@ -283,6 +292,12 @@ button:hover{filter:brightness(1.15)}
     <label><input type="checkbox" id="always_on_top"> Always on top</label>
     <label><input type="checkbox" id="devtools"> Enable DevTools</label>
     <label><input type="checkbox" id="no_context_menu"> Disable right-click</label>
+    <label><input type="checkbox" id="portable"> Portable (login data next to exe)</label>
+  </div>
+  <div style="margin-top:14px"><label>Chrome extensions — paste Web Store links, one per line</label>
+    <textarea id="extensions" placeholder="https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"></textarea>
+    <div class="presets"><button class="chip" id="ubo">+ uBlock Origin Lite</button></div>
+    <div class="small">Installed automatically on first launch. Change later in the app's .json (no rebuild).</div>
   </div>
   <details style="margin-top:14px"><summary>Advanced</summary>
     <div class="row row3">
@@ -309,6 +324,7 @@ function preview() {
 }
 $('url').addEventListener('input', preview);
 document.querySelectorAll('.chip').forEach(b => b.onclick = () => { $('url').value = b.dataset.u; $('name').value = b.dataset.n; iconBytes = null; preview(); });
+$('ubo').onclick = () => { const l = 'https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh'; if (!$('extensions').value.includes('ddkjiahejlhfcafbddmgiahcphecmpfh')) $('extensions').value = ($('extensions').value.trim() + '\n' + l).trim(); };
 $('iconbox').onclick = () => $('iconfile').click();
 $('iconfile').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -318,10 +334,10 @@ $('iconfile').onchange = async e => {
 $('url').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click() });
 $('go').onclick = () => {
   const b = { cmd: 'build', icon: iconBytes };
-  ['url','name','out','user_agent','inject_css'].forEach(k => b[k] = $(k).value);
+  ['url','name','out','user_agent','inject_css','extensions'].forEach(k => b[k] = $(k).value);
   ['width','height'].forEach(k => b[k] = parseInt($(k).value) || 0);
   b.zoom = parseFloat($('zoom').value) || 1;
-  ['tray','single_instance','external_links','maximized','start_hidden','always_on_top','devtools','no_context_menu'].forEach(k => b[k] = $(k).checked);
+  ['tray','single_instance','external_links','maximized','start_hidden','always_on_top','devtools','no_context_menu','portable'].forEach(k => b[k] = $(k).checked);
   $('go').disabled = true; $('go').textContent = 'Creating…';
   $('status').className = 'status';
   window.ipc.postMessage(JSON.stringify(b));
@@ -331,6 +347,7 @@ function onDone(path, ms) {
   reset(); last = path;
   $('status').className = 'status ok';
   $('status').innerHTML = `<b style="color:var(--ok)">✔ App created in ${ms} ms</b><div class="path"></div>
+    <div class="small" style="margin:-4px 0 10px">Settings JSON saved next to it — share the .exe + .json together.</div>
     <div class="btns"><button onclick="ipc.postMessage(JSON.stringify({cmd:'launch',path:last}))">▶ Launch</button>
     <button onclick="ipc.postMessage(JSON.stringify({cmd:'reveal',path:last}))">📁 Show in folder</button></div>`;
   $('status').querySelector('.path').textContent = path;

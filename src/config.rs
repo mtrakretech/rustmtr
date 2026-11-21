@@ -34,7 +34,12 @@ pub struct AppConfig {
     /// Single instance: a second launch focuses the running window.
     pub single_instance: bool,
     pub disable_context_menu: bool,
-    /// PNG bytes of the window/tray icon.
+    /// Chrome Web Store links / extension IDs / local paths (unpacked folder, .crx or .zip).
+    pub extensions: Vec<String>,
+    /// Keep the browser profile (logins) next to the exe instead of %LOCALAPPDATA%.
+    pub portable: bool,
+    /// PNG bytes of the window/tray icon (embedded only, never written to the JSON).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_png: Option<Vec<u8>>,
 }
 
@@ -62,6 +67,8 @@ impl Default for AppConfig {
             allow_hosts: vec![],
             single_instance: true,
             disable_context_menu: false,
+            extensions: vec![],
+            portable: false,
             icon_png: None,
         }
     }
@@ -71,6 +78,13 @@ impl AppConfig {
     /// Folder that holds the WebView2 profile (cookies, localStorage, IndexedDB) and window state.
     /// `%LOCALAPPDATA%\rustpake\<name>` — survives reboots and app updates.
     pub fn data_dir(&self) -> PathBuf {
+        if self.portable {
+            if let Some(dir) = exe_path()
+                .and_then(|p| Some((p.parent()?.to_path_buf(), p.file_stem()?.to_owned())))
+            {
+                return dir.0.join(format!("{}_data", dir.1.to_string_lossy()));
+            }
+        }
         let safe: String = self
             .name
             .chars()
@@ -103,11 +117,51 @@ pub fn split_payload(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
     (&bytes[..start], Some(&bytes[start..n - 16]))
 }
 
+fn exe_path() -> Option<PathBuf> {
+    std::env::current_exe().ok()
+}
+
+/// `<exe dir>\<exe name>.json` — editable settings that override the embedded ones.
+pub fn settings_path() -> Option<PathBuf> {
+    exe_path().map(|p| p.with_extension("json"))
+}
+
+pub const SETTINGS_HELP: &str = "Edit this file and restart the app (no rebuild needed). Copy the .exe together with this .json to share. extensions: Chrome Web Store links or IDs. portable: true keeps login data next to the exe.";
+
+/// Embedded config with the sidecar JSON (if any) merged on top.
 pub fn read_embedded() -> Option<AppConfig> {
-    let exe = std::env::current_exe().ok()?;
-    let bytes = std::fs::read(exe).ok()?;
+    let bytes = std::fs::read(exe_path()?).ok()?;
     let (_, payload) = split_payload(&bytes);
-    serde_json::from_slice(payload?).ok()
+    let mut base: serde_json::Value = serde_json::from_slice(payload?).ok()?;
+    if let Some(sp) = settings_path() {
+        if let Ok(text) = std::fs::read_to_string(&sp) {
+            match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(serde_json::Value::Object(over)) => {
+                    if let serde_json::Value::Object(b) = &mut base {
+                        for (k, v) in over {
+                            if k != "icon_png" && !k.starts_with('_') {
+                                b.insert(k, v);
+                            }
+                        }
+                    }
+                }
+                _ => eprintln!("warning: {} is not valid JSON, ignoring", sp.display()),
+            }
+        }
+    }
+    serde_json::from_value(base).ok()
+}
+
+/// Write the settings JSON next to an exe (used by the packer and on first app launch).
+pub fn write_settings(cfg: &AppConfig, path: &std::path::Path) -> std::io::Result<()> {
+    let mut v = serde_json::to_value(AppConfig {
+        icon_png: None,
+        ..cfg.clone()
+    })?;
+    if let serde_json::Value::Object(m) = &mut v {
+        m.insert("_help".into(), SETTINGS_HELP.into());
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&v)?)
 }
 
 pub fn encode_payload(cfg: &AppConfig) -> Vec<u8> {
@@ -135,6 +189,21 @@ mod tests {
         assert_eq!(prog, b"MZfakeprogram");
         let back: AppConfig = serde_json::from_slice(payload.unwrap()).unwrap();
         assert_eq!(back.url, cfg.url);
+    }
+
+    #[test]
+    fn settings_json_has_no_icon_and_roundtrips() {
+        let cfg = AppConfig {
+            icon_png: Some(vec![1, 2, 3]),
+            extensions: vec!["ddkjiahejlhfcafbddmgiahcphecmpfh".into()],
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join("rustpake_test.json");
+        write_settings(&cfg, &dir).unwrap();
+        let text = std::fs::read_to_string(&dir).unwrap();
+        assert!(!text.contains("icon_png"));
+        let back: AppConfig = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.extensions, cfg.extensions);
     }
 
     #[test]

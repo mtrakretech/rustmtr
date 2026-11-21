@@ -60,6 +60,24 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "OK: app stayed running and created its persistent profile"
 
+      - name: Test extensions + JSON settings
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force exttest | Out-Null
+          & dist\rustpake.exe https://example.com --name ExtTest -o exttest --portable `
+            -e "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"
+          if (!(Test-Path exttest\ExtTest.json)) { Write-Error "settings json missing"; exit 1 }
+          Get-Content exttest\ExtTest.json
+          $p = Start-Process exttest\ExtTest.exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { Write-Error "app exited early"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          $m = "exttest\ExtTest_data\extensions\ddkjiahejlhfcafbddmgiahcphecmpfh\manifest.json"
+          if (Test-Path exttest\ExtTest_data\extensions.log) { Get-Content exttest\ExtTest_data\extensions.log }
+          if (!(Test-Path $m)) { Write-Error "uBlock Origin Lite was not installed"; exit 1 }
+          (Get-Content $m -Raw | ConvertFrom-Json) | Select-Object name, version, manifest_version
+          Write-Host "OK: extension installed from Web Store link, portable data next to exe"
+
       - name: Smoke test packer GUI
         shell: pwsh
         run: |
@@ -72,11 +90,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rustpake-windows
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.json
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.exe
+          files: |
+            dist/*.exe
+            dist/*.json
           generate_release_notes: true

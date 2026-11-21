@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0 — 2026-11-21
+- **Chrome extensions**: paste Web Store links (GUI, JSON or `-e`); auto-downloaded & unpacked on launch
+- **Per-app `<Name>.json` settings** next to the exe — edit and restart, no rebuild
+- Share `exe + json` to another PC; extensions install automatically there
+- **Portable mode** (`--portable` / `"portable": true`): login data next to the exe
+- Tray: *Edit settings…* and *Open data folder*; `Ctrl+,` opens settings
+- CI test: installs uBlock Origin Lite from its Web Store link
+
 ## v0.2.0 — 2026-11-21
 - **GUI packer**: double-click `rustpake.exe` → form with URL, name, icon picker, presets, options, Launch / Show in folder
 - Apps saved to the Desktop by default

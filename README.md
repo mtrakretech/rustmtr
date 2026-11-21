@@ -65,6 +65,52 @@ Each app gets its own persistent browser profile at:
 
 Log in once; restart your PC; you're still logged in. Delete that folder to log out / reset.
 
+## Settings JSON — change anything without rebuilding
+
+Every app gets a `<Name>.json` next to its `.exe` (created by the packer, or on first launch).
+Edit it (tray → **Edit settings…** or `Ctrl+,`), restart the app, done — no rebuild.
+
+```json
+{
+  "url": "https://web.telegram.org/a/",
+  "tray": true,
+  "zoom": 1.1,
+  "always_on_top": false,
+  "extensions": [
+    "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"
+  ],
+  "portable": false
+}
+```
+
+Any key you leave out falls back to what was set when the app was packed. Don't change `name`
+unless you want a fresh profile (the login folder is named after it).
+
+### Share with another PC
+
+Copy **`Telegram.exe` + `Telegram.json`** (same folder) → double-click. Extensions listed in the
+JSON are downloaded automatically on first launch.
+
+- `"portable": false` (default): each PC has its own login (safe to share).
+- `"portable": true`: login data lives in `Telegram_data\` next to the exe — copy that folder too
+  and you're **already logged in** on the other PC. Treat that folder like a password.
+
+## Chrome extensions
+
+Paste Chrome Web Store links (or IDs) into the GUI's *Extensions* box, the JSON `extensions` list,
+or the CLI (`-e <link>`, repeatable). Local unpacked folders, `.crx` and `.zip` files work too.
+Removing an entry from the list uninstalls it on next launch.
+
+```powershell
+rustpake https://www.youtube.com --name YouTube `
+  -e https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh
+```
+
+Uses WebView2's extension support (needs WebView2 Runtime 120+, current on Windows 10/11).
+WebView2 supports most popular extensions (ad blockers, dark mode, password managers); extensions
+that rely on Chrome-only APIs or a toolbar popup may be limited. Problems are logged to
+`<data folder>\extensions.log` (tray → **Open data folder**).
+
 ## Features
 
 - ⚡ Sub-second packing, few-MB apps, fast startup (system WebView2)
@@ -79,6 +125,9 @@ Log in once; restart your PC; you're still logged in. Delete that folder to log 
 - 🎨 Inject custom CSS / JS, custom user agent, default zoom
 - ⌨️ Shortcuts: `F5`/`Ctrl+R` reload · `F11` fullscreen · `Ctrl+= / Ctrl+- / Ctrl+0` zoom · `Alt+←/→` back/forward · `Ctrl+Shift+I` DevTools (with `--devtools`)
 - 🔔 Web notifications, clipboard, media autoplay
+- 🧩 Chrome extensions from Web Store links (e.g. uBlock Origin Lite)
+- 📝 Per-app JSON settings, editable without rebuild; exe + json fully shareable
+- 💼 Portable mode (login travels with the exe)
 
 ## Usage
 
@@ -104,6 +153,8 @@ rustpake                      # double-click → interactive mode
 | `--multi-instance` | Allow several windows |
 | `--no-context-menu` | Disable right-click |
 | `--devtools` | Enable DevTools |
+| `-e, --extension <LINK>` | Chrome Web Store link/id or local path (repeatable) |
+| `--portable` | Keep login data next to the exe |
 
 ### Examples
 

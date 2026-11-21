@@ -31,6 +31,8 @@ OPTIONS:
         --multi-instance         Allow more than one window/process
         --no-context-menu        Disable right-click menu
         --devtools               Enable DevTools (Ctrl+Shift+I)
+    -e, --extension <LINK|ID>    Chrome Web Store link/id or local path (repeatable)
+        --portable               Keep login data next to the exe (copy = carry login)
         --cli                    Text-mode interactive packer (no GUI)
     -h, --help                   Show this help
     -V, --version                Show version
@@ -97,6 +99,8 @@ pub fn cli() -> Result<(), String> {
             "--multi-instance" => cfg.single_instance = false,
             "--no-context-menu" => cfg.disable_context_menu = true,
             "--devtools" => cfg.devtools = true,
+            "-e" | "--extension" => cfg.extensions.push(val(&a)?),
+            "--portable" => cfg.portable = true,
             s if s.starts_with('-') => return Err(format!("unknown option {s} (see --help)")),
             s => url = Some(s.to_string()),
         }
@@ -196,6 +200,8 @@ pub fn build(
         .collect();
     let target = out.join(format!("{file_stem}{ext}"));
     std::fs::write(&target, &program).map_err(|e| format!("write {}: {e}", target.display()))?;
+    crate::config::write_settings(&cfg, &target.with_extension("json"))
+        .map_err(|e| format!("write settings: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -208,7 +214,13 @@ pub fn build(
         program.len() as f64 / 1_048_576.0,
         started.elapsed().as_millis()
     );
-    println!("  profile/login data: {}", cfg.data_dir().display());
+    println!(
+        "  settings (edit, no rebuild): {}",
+        target.with_extension("json").display()
+    );
+    if !cfg.portable {
+        println!("  profile/login data: {}", cfg.data_dir().display());
+    }
     Ok(target)
 }
 

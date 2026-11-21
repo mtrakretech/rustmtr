@@ -7,6 +7,7 @@
 //!   with a persistent profile, so logins survive reboots.
 
 mod config;
+mod ext;
 mod gui;
 mod pack;
 mod runtime;
