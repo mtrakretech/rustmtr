@@ -44,6 +44,8 @@ pub struct AppConfig {
     /// Use the shared extension library `<root>\\_extensions` (one copy for all apps;
     /// each app chooses which ones it uses via `extensions`). false = private copy in data\\.
     pub shared_extensions: bool,
+    /// rustpake version that built this exe (used to offer updates).
+    pub built_with: String,
     /// Top bar with tabs, extension buttons, pin and menu.
     pub toolbar: bool,
     /// Allow several tabs in one window (tab group).
@@ -85,6 +87,7 @@ impl Default for AppConfig {
             disabled_extensions: vec![],
             portable: true,
             shared_extensions: true,
+            built_with: String::new(),
             toolbar: true,
             tabs: true,
             tab_urls: vec![],
@@ -148,10 +151,15 @@ pub const SETTINGS_HELP: &str = "Edit and restart the app (no rebuild). Share th
 
 /// Embedded config with the sidecar JSON (if any) merged on top.
 pub fn read_embedded() -> Option<AppConfig> {
-    let bytes = std::fs::read(exe_path()?).ok()?;
+    read_app(&exe_path()?)
+}
+
+/// Read any rustpake app exe: embedded config + its `<name>.json` on top.
+pub fn read_app(exe: &std::path::Path) -> Option<AppConfig> {
+    let bytes = std::fs::read(exe).ok()?;
     let (_, payload) = split_payload(&bytes);
     let mut base: serde_json::Value = serde_json::from_slice(payload?).ok()?;
-    if let Some(sp) = settings_path() {
+    if let Some(sp) = Some(exe.with_extension("json")) {
         if let Ok(text) = std::fs::read_to_string(&sp) {
             match serde_json::from_str::<serde_json::Value>(&text) {
                 Ok(serde_json::Value::Object(over)) => {
@@ -187,6 +195,11 @@ pub fn patch_settings(patch: serde_json::Value) -> std::io::Result<()> {
     let Some(sp) = settings_path() else {
         return Ok(());
     };
+    patch_settings_at(&sp, patch)
+}
+
+/// Same, for any app's settings file.
+pub fn patch_settings_at(sp: &std::path::Path, patch: serde_json::Value) -> std::io::Result<()> {
     let mut v: serde_json::Value = std::fs::read_to_string(&sp)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())

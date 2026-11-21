@@ -22,7 +22,18 @@ Grab `rustpake.exe` (the packer) and a ready-made `Telegram.exe` from the
 .\Telegram.exe
 ```
 
-### No terminal? Use the GUI
+### No terminal? Use the GUI (app manager)
+
+Double-click `rustpake.exe`:
+
+- **📦 My apps**: all apps in `C:\mtrrust` with running status. ▶ Launch · ⬆ Update (rebuild with the
+  new rustpake, keeps login/settings) · ⚙ settings · 📁 folder · 🔗 shortcut · 🗑 delete · **Update all**
+- **➕ New app**: URL, presets, icon, extensions from your library, options
+- **📚 Bulk create**: `Name | URL | extensions`, one per line
+- **🧩 Extensions**: the shared library (`C:\mtrrust\_extensions`). Add a Web Store link once and
+  click an app's chip to turn it on or off for that app.
+
+### Older GUI notes
 
 **Double-click `rustpake.exe`** → a window opens:
 
@@ -95,8 +106,10 @@ the other PC is already logged in, so treat that folder like a password. Leave i
 - **Tabs**: `＋`, `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, middle-click a tab to close. Open tabs come back next launch.
 - **Links**: right-click a link → *Open link in new tab / Open in browser / Copy link address*;
   middle-click or `Ctrl+click` opens a new tab. Links to other sites open in your browser.
+- **← → ⟳**: back, forward, reload.
 - **Extension buttons**: click to open the extension's popup (e.g. uBlock's on/off switch) in a small
-  window centred over the app.
+  window centred over the app. **Right-click** for Open · Options · Enabled ✓ · Web Store · folder ·
+  Remove · Manage extensions… (enable/disable is instant, no restart).
 - **📌 Pin**: keep the window on top (`Ctrl+Shift+P`). Handy for a small Snapchat or chat window.
 - **⋮ menu** (same as the tray menu): new/close tab, reload, pin, **Extensions** (open, options,
   enable/disable), **Start with Windows**, **Create desktop shortcut**, edit settings, open app

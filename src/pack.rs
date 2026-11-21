@@ -210,30 +210,8 @@ pub fn build(
         eprintln!("note: no icon found, using default");
     }
 
-    // ---- exe --------------------------------------------------------------------------------
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bytes = std::fs::read(&me).map_err(|e| e.to_string())?;
-    let (program, _) = split_payload(&bytes);
-    let mut program = program.to_vec();
-
-    match editpe::Image::parse(program.clone()) {
-        Ok(mut pe) => {
-            if let Some(img) = &img {
-                let mut res = pe.resource_directory().cloned().unwrap_or_default();
-                if res.set_main_icon(img).is_ok() {
-                    let _ = pe.set_resource_directory(res);
-                }
-            }
-            // IMAGE_SUBSYSTEM_WINDOWS_GUI = 2 → no console window for the packed app.
-            pe.set_subsystem(2);
-            let mut buf = Vec::new();
-            if pe.write_writer(&mut buf).is_ok() {
-                program = buf;
-            }
-        }
-        Err(e) => eprintln!("note: could not edit exe resources ({e}); icon/subsystem unchanged"),
-    }
-
+    cfg.built_with = env!("CARGO_PKG_VERSION").to_string();
+    let mut program = app_program(img.as_ref())?;
     program.extend(encode_payload(&cfg));
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let file_stem: String = cfg
@@ -366,6 +344,70 @@ pub fn create_shortcut(exe: &std::path::Path, name: &str) {
     }
     #[cfg(not(windows))]
     let _ = (exe, name);
+}
+
+/// This rustpake's own program bytes with the app icon set and the GUI subsystem.
+fn app_program(img: Option<&image::DynamicImage>) -> Result<Vec<u8>, String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&me).map_err(|e| e.to_string())?;
+    let (program, _) = split_payload(&bytes);
+    let mut program = program.to_vec();
+    match editpe::Image::parse(program.clone()) {
+        Ok(mut pe) => {
+            if let Some(img) = img {
+                let mut res = pe.resource_directory().cloned().unwrap_or_default();
+                if res.set_main_icon(img).is_ok() {
+                    let _ = pe.set_resource_directory(res);
+                }
+            }
+            // IMAGE_SUBSYSTEM_WINDOWS_GUI = 2 → no console window for the packed app.
+            pe.set_subsystem(2);
+            let mut buf = Vec::new();
+            if pe.write_writer(&mut buf).is_ok() {
+                program = buf;
+            }
+        }
+        Err(e) => eprintln!("note: could not edit exe resources ({e}); icon/subsystem unchanged"),
+    }
+    Ok(program)
+}
+
+/// Rebuild an existing app's exe with this rustpake version. Keeps its JSON settings,
+/// login data and extensions untouched.
+pub fn update_app(exe: &std::path::Path) -> Result<(), String> {
+    let bytes = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let (_, payload) = split_payload(&bytes);
+    let mut cfg: AppConfig = payload
+        .and_then(|p| serde_json::from_slice(p).ok())
+        .ok_or("not a rustpake app")?;
+    cfg.built_with = env!("CARGO_PKG_VERSION").to_string();
+    let img = cfg
+        .icon_png
+        .as_deref()
+        .and_then(|b| image::load_from_memory(b).ok());
+    let mut program = app_program(img.as_ref())?;
+    program.extend(encode_payload(&cfg));
+    // Write next to it then swap, so a failure never leaves a broken exe.
+    let tmp = exe.with_extension("exe.new");
+    std::fs::write(&tmp, &program).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, exe).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{e} — is the app running? Quit it first (tray → Quit)")
+    })
+}
+
+/// Delete an app folder (exe, json, data) and its desktop shortcut.
+pub fn delete_app(exe: &std::path::Path) -> Result<(), String> {
+    let dir = exe.parent().ok_or("bad path")?;
+    let name = exe
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
+    if let Some(d) = dirs::desktop_dir() {
+        let _ = std::fs::remove_file(d.join(format!("{name}.lnk")));
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| format!("{e} — is the app running? Quit it first"))
 }
 
 fn fetch_favicon(host: &str) -> Option<image::DynamicImage> {

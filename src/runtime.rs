@@ -126,7 +126,7 @@ pub fn fatal(msg: &str) -> ! {
 }
 
 /// Deterministic localhost port per app name, used as a single-instance lock.
-fn instance_port(name: &str) -> u16 {
+pub fn instance_port(name: &str) -> u16 {
     let mut h: u32 = 2166136261;
     for b in name.bytes() {
         h = (h ^ b as u32).wrapping_mul(16777619);

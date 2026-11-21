@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.5.0 — 2026-11-21
+- **Extensions really load now**: registered through the WebView2 API (v0.4 relied on a path that
+  silently failed). Popups open at the real extension id; load errors are logged.
+- **Live extension control** (no restart): enable/disable/remove from the toolbar right-click menu,
+  ⋮ → Extensions, or the new *Manage extensions* window (also adds new ones from a Web Store link)
+- **Shared extension library** `C:\mtrrust\_extensions` — one copy, switched on/off per app
+- Toolbar: **← → ⟳** back / forward / reload
+- Fixed: "Open link in new tab" in the link right-click menu did nothing
+- **New rustpake GUI**: sidebar with *My apps* (launch, update, settings, folder, shortcut, delete,
+  running status, update-available badge, search, Update all), *New app*, *Bulk create*,
+  *Extensions* (library + per-app toggles)
+- Apps record which rustpake built them → one-click update keeps login, settings and extensions
+- `data\extensions_runtime.json` diagnostics
+
 ## v0.4.0 — 2026-11-21
 - **Tabs / tab groups** with restore; right-click link → new tab / browser / copy; middle & Ctrl+click
 - **Top bar**: tabs, extension buttons (open popup), 📌 pin on top, ⋮ menu

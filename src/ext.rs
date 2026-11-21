@@ -246,7 +246,7 @@ pub fn crx_public_key(crx: &[u8], id: &str) -> Option<Vec<u8>> {
         .find(|k| id_from_key(k) == id)
 }
 
-fn b64(data: &[u8]) -> String {
+pub fn b64(data: &[u8]) -> String {
     const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
