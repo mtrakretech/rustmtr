@@ -4,8 +4,35 @@ Turn any URL into a tiny, fast Windows desktop app — like [Pake](https://githu
 
 ```powershell
 rustpake https://web.telegram.org/a/ --name Telegram --tray
-# ✔ https://web.telegram.org/a/ → Telegram.exe (a few MB) in ~400 ms
+# ✔ https://web.telegram.org/a/ → Telegram.exe (2.5 MB) in 621 ms
 ```
+
+## Download
+
+Grab `rustpake.exe` (the packer) and a ready-made `Telegram.exe` from the
+**[latest release](https://github.com/mtrakretech/rustmtr/releases/latest)**.
+
+## Quick start (Windows)
+
+```powershell
+# 1. Pack any site into an .exe
+.\rustpake.exe https://web.telegram.org/a/ --name Telegram --tray
+
+# 2. Run it — log in once, stays logged in after reboot
+.\Telegram.exe
+```
+
+Double-click `rustpake.exe` with no arguments for an interactive prompt.
+
+## Benchmarks (tested)
+
+| | rustpake | Pake (Tauri) | Electron |
+|---|---|---|---|
+| Pack time | **0.2–0.6 s** | minutes (Rust compile) | minutes |
+| App size | **2.5 MB** | ~5 MB | 100+ MB |
+| Needs Rust/Node to pack | **No** | Yes | Yes |
+
+Measured: GitHub Actions `windows-latest` → 193 ms; local Windows 11 PC → 621 ms, 2.5 MB `Telegram.exe`.
 
 ## How it works
 
@@ -91,11 +118,15 @@ rustpake https://mail.google.com --name Gmail --allow-host accounts.google.com -
 
 **Pack any site from the browser:** Actions → *build* → *Run workflow* → enter URL, name and flags.
 
-**Release:** push a tag → binaries attached to a GitHub Release:
+**Release:** push a tag → binaries attached to a GitHub Release automatically:
 
-```bash
-git tag v0.1.0 && git push origin v0.1.0
+```powershell
+git pull
+git tag v0.1.1
+git push origin v0.1.1
 ```
+
+Bump the number each release (`v0.1.2`, `v0.2.0`, …). Also update `version` in `Cargo.toml` so `rustpake --version` matches.
 
 ## Build locally
 
