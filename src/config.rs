@@ -41,6 +41,9 @@ pub struct AppConfig {
     /// Keep the browser profile, logins and extensions in `data\` next to the exe (default).
     /// Copying the app folder to another PC then carries everything.
     pub portable: bool,
+    /// Use the shared extension library `<root>\\_extensions` (one copy for all apps;
+    /// each app chooses which ones it uses via `extensions`). false = private copy in data\\.
+    pub shared_extensions: bool,
     /// Top bar with tabs, extension buttons, pin and menu.
     pub toolbar: bool,
     /// Allow several tabs in one window (tab group).
@@ -81,6 +84,7 @@ impl Default for AppConfig {
             extensions: vec![],
             disabled_extensions: vec![],
             portable: true,
+            shared_extensions: true,
             toolbar: true,
             tabs: true,
             tab_urls: vec![],
@@ -164,6 +168,18 @@ pub fn read_embedded() -> Option<AppConfig> {
         }
     }
     serde_json::from_value(base).ok()
+}
+
+impl AppConfig {
+    /// Where this app's extensions live (shared library or private).
+    pub fn ext_dir(&self) -> PathBuf {
+        if self.shared_extensions {
+            if let Some(root) = exe_path().and_then(|p| Some(p.parent()?.parent()?.to_path_buf())) {
+                return root.join("_extensions");
+            }
+        }
+        self.data_dir().join("extensions")
+    }
 }
 
 /// Update one or more keys in the settings JSON on disk (keeps the user's other edits).

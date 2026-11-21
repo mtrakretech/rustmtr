@@ -116,7 +116,8 @@ pub fn cli() -> Result<(), String> {
                 let dir = PathBuf::from(val(&a)?);
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&crate::ext::list(&dir, &[])).unwrap_or_default()
+                    serde_json::to_string_pretty(&crate::ext::list(&dir, &[], None))
+                        .unwrap_or_default()
                 );
                 return Ok(());
             }
@@ -251,13 +252,16 @@ pub fn build(
         )
     })?;
     // Pre-install extensions so the folder is complete before it's ever run or shared.
-    if cfg.portable && !cfg.extensions.is_empty() {
-        for e in crate::ext::sync(
-            &cfg.extensions,
-            &cfg.disabled_extensions,
-            &app_dir.join("data"),
-        ) {
-            eprintln!("extension: {e}");
+    if !cfg.extensions.is_empty() {
+        let (dir, prune) = if cfg.shared_extensions {
+            (out.join("_extensions"), false)
+        } else {
+            (app_dir.join("data").join("extensions"), true)
+        };
+        if cfg.shared_extensions || cfg.portable {
+            for e in crate::ext::sync(&cfg.extensions, &dir, prune) {
+                eprintln!("extension: {e}");
+            }
         }
     }
     crate::config::write_settings(&cfg, &target.with_extension("json"))

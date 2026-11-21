@@ -67,19 +67,11 @@ fn download_crx(id: &str) -> Result<Vec<u8>, String> {
 
 /// Install every listed extension under `<data>/extensions` (enabled, loaded by WebView2) or
 /// `<data>/extensions_off` (disabled). Unlisted ones are removed. Errors are non-fatal.
-pub fn sync(list: &[String], _disabled: &[String], data_dir: &Path) -> Vec<String> {
-    let on = data_dir.join("extensions");
-    let _ = std::fs::create_dir_all(&on);
-    // v0.4.0 moved disabled extensions to extensions_off; enable/disable is now done live
-    // through WebView2, so everything lives in one folder.
-    let off = data_dir.join("extensions_off");
-    if let Ok(rd) = std::fs::read_dir(&off) {
-        for e in rd.flatten() {
-            let _ = std::fs::rename(e.path(), on.join(e.file_name()));
-        }
-    }
-    let _ = std::fs::remove_dir_all(&off);
-    install(list, &on, true)
+/// Install every listed extension into `ext_dir`. With `prune`, folders not listed are removed
+/// (only for a private per-app folder — a shared folder is used by other apps too).
+pub fn sync(list: &[String], ext_dir: &Path, prune: bool) -> Vec<String> {
+    let _ = std::fs::create_dir_all(ext_dir);
+    install(list, ext_dir, prune)
 }
 
 /// Install a single extension (link / id / path) without touching the others.
@@ -409,9 +401,10 @@ fn info(dir: &Path, enabled: bool) -> Option<ExtInfo> {
 }
 
 /// All installed extensions (enabled first).
-pub fn list(data_dir: &Path, disabled: &[String]) -> Vec<ExtInfo> {
+/// Extensions in `ext_dir`. With `only`, just those referenced by these settings entries.
+pub fn list(ext_dir: &Path, disabled: &[String], only: Option<&[String]>) -> Vec<ExtInfo> {
     let mut out = vec![];
-    if let Ok(rd) = std::fs::read_dir(data_dir.join("extensions")) {
+    if let Ok(rd) = std::fs::read_dir(ext_dir) {
         let mut dirs: Vec<_> = rd
             .flatten()
             .map(|e| e.path())
@@ -419,6 +412,9 @@ pub fn list(data_dir: &Path, disabled: &[String]) -> Vec<ExtInfo> {
             .collect();
         dirs.sort();
         out.extend(dirs.iter().filter_map(|d| info(d, true)));
+    }
+    if let Some(entries) = only {
+        out.retain(|e| entries.iter().any(|x| entry_matches(x, &e.id, &e.folder)));
     }
     for e in &mut out {
         e.enabled = !disabled.contains(&e.id);

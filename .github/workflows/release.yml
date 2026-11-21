@@ -76,7 +76,7 @@ jobs:
           & dist\rustpake.exe https://example.com --name ExtTest -o exttest `
             -e "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          $list = & dist\rustpake.exe --list-extensions exttest\ExtTest\data | ConvertFrom-Json
+          $list = & dist\rustpake.exe --list-extensions exttest\_extensions | ConvertFrom-Json
           $list | Format-List id, name, popup, enabled
           $e = $list | Where-Object id -eq "ddkjiahejlhfcafbddmgiahcphecmpfh"
           if (!$e) { Write-Error "uBlock not installed with its Web Store id"; exit 1 }
@@ -90,7 +90,7 @@ jobs:
           Get-Content $rtf | Out-Host
           $rt = Get-Content $rtf -Raw | ConvertFrom-Json
           $u = $rt.extensions | Where-Object store_id -eq "ddkjiahejlhfcafbddmgiahcphecmpfh"
-          if (!$u.runtime_id) { Write-Error "uBlock not matched to a WebView2 extension"; exit 1 }
+          if (!$u.runtime_id) { Write-Error "uBlock was not loaded by WebView2 (see errors above)"; exit 1 }
           if ($u.popup -notlike "chrome-extension://$($u.runtime_id)/*") { Write-Error "popup URL does not use the real id"; exit 1 }
           Write-Host "OK: popup opens at $($u.popup)"
           Write-Host "OK: $($e.name) installed, popup $($e.popup)"
@@ -109,7 +109,7 @@ jobs:
           foreach ($n in "One","Two","Example") {
             if (!(Test-Path "bulktest\$n\$n.exe")) { Write-Error "bulk: $n.exe missing"; exit 1 }
           }
-          if (!(Test-Path "bulktest\Two\data\extensions\ddkjiahejlhfcafbddmgiahcphecmpfh\manifest.json")) { Write-Error "bulk: extension missing"; exit 1 }
+          if (!(Test-Path "bulktest\_extensions\ddkjiahejlhfcafbddmgiahcphecmpfh\manifest.json")) { Write-Error "bulk: extension missing"; exit 1 }
           Write-Host "OK: bulk created 3 apps"
 
       - name: Smoke test packer GUI

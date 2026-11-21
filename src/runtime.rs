@@ -65,6 +65,8 @@ enum UserEvent {
     ExtAdded(Result<crate::wv2::RtExt, String>, String),
     /// Something changed (enable/remove done) → refresh from WebView2.
     ExtsChanged,
+    /// Startup registration of one extension folder finished.
+    ExtLoaded(String, Result<crate::wv2::RtExt, String>),
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -301,7 +303,7 @@ const PAGE_JS: &str = r#"
     });
     document.documentElement.appendChild(menu);
   }, true);
-  window.addEventListener('mousedown', close, true);
+  window.addEventListener('mousedown', (e) => { if (menu && e.composedPath().includes(menu)) return; close(); }, true);
   window.addEventListener('blur', close);
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); }, true);
 })();
@@ -323,6 +325,7 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 .b.off img{filter:grayscale(1);opacity:.4}
 .sep{width:1px;height:18px;background:var(--hov);margin:0 2px}
 </style></head><body><div class="bar">
+<div class="b" id="back" title="Back (Alt+←)">←</div><div class="b" id="fwd" title="Forward (Alt+→)">→</div><div class="b" id="reload" title="Reload (F5)">⟳</div>
 <div class="tabs" id="tabs"></div><div class="b" id="add" title="New tab (Ctrl+T)">＋</div>
 <div class="sep"></div><div id="exts" style="display:flex;gap:2px"></div>
 <div class="b" id="pin" title="Pin on top (Ctrl+Shift+P)">📌</div>
@@ -352,6 +355,9 @@ document.addEventListener('mousedown', e => {
   const x = e.target.closest('[data-ext]'); if (x) { if (e.button === 0) send('ext:' + x.dataset.ext); return; }
   if (e.target.closest('#add')) send('newtab:');
   else if (e.target.closest('#pin')) send('pin');
+  else if (e.target.closest('#back')) send('back');
+  else if (e.target.closest('#fwd')) send('forward');
+  else if (e.target.closest('#reload')) send('reload');
   else if (e.target.closest('#menu')) send('menu');
 });
 document.addEventListener('dblclick', e => { if (!e.target.closest('.tab,.b')) send('newtab:'); });
@@ -383,7 +389,6 @@ fn base_builder<'a>(web: &'a mut WebContext, c: &Ctx) -> WebViewBuilder<'a> {
         use wry::WebViewBuilderExtWindows;
         b = b
             .with_browser_extensions_enabled(true)
-            .with_extensions_path(c.ext_dir)
             .with_default_context_menus(!c.cfg.disable_context_menu)
             .with_browser_accelerator_keys(c.cfg.devtools)
             .with_additional_browser_args(
@@ -524,15 +529,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             let _ = crate::config::write_settings(&cfg, sp);
         }
     }
-    let ext_errors = ext::sync(&cfg.extensions, &cfg.disabled_extensions, &data_dir);
+    let ext_dir = cfg.ext_dir();
+    let ext_errors = ext::sync(&cfg.extensions, &ext_dir, !cfg.shared_extensions);
     let log = data_dir.join("extensions.log");
     if ext_errors.is_empty() {
         let _ = std::fs::remove_file(&log);
     } else {
         let _ = std::fs::write(&log, ext_errors.join("\n"));
     }
-    let ext_dir = data_dir.join("extensions");
-    let mut exts: Vec<ExtInfo> = ext::list(&data_dir, &cfg.disabled_extensions);
+    let mut exts: Vec<ExtInfo> =
+        ext::list(&ext_dir, &cfg.disabled_extensions, Some(&cfg.extensions));
 
     let state_file: PathBuf = data_dir.join("window.json");
     let session_file: PathBuf = data_dir.join("session.json");
@@ -795,6 +801,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut disabled = cfg.disabled_extensions.clone();
     let mut ext_entries = cfg.extensions.clone();
     let mut rt_synced = false;
+    let mut pending_loads: usize = 0;
+    let mut load_errors: Vec<String> = ext_errors.clone();
     let mut manage: Option<(Window, WebView)> = None;
     let mut manage_status = String::new();
 
@@ -891,10 +899,21 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                             if !rt_synced {
                                 rt_synced = true;
-                                let p = proxy.clone();
-                                let _ = crate::wv2::list(&tabs[0].view, move |v| {
-                                    let _ = p.send_event(UserEvent::RtExts(v));
-                                });
+                                // Register each extension with WebView2 ourselves so we get its
+                                // real id (and the error, if WebView2 rejects it).
+                                pending_loads = exts.len();
+                                if pending_loads == 0 {
+                                    let _ = proxy.send_event(UserEvent::ExtsChanged);
+                                }
+                                for e in &exts {
+                                    let (p, folder) = (proxy.clone(), e.folder.clone());
+                                    let r = crate::wv2::add(&tabs[0].view, &ext_dir.join(&e.folder), move |res| {
+                                        let _ = p.send_event(UserEvent::ExtLoaded(folder, res));
+                                    });
+                                    if let Err(err) = r {
+                                        let _ = proxy.send_event(UserEvent::ExtLoaded(e.folder.clone(), Err(err)));
+                                    }
+                                }
                             }
                         }
                             "info" => {
@@ -961,6 +980,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 let _ = proxy.send_event(UserEvent::NewTab(url));
                             }
                             "external" => open_external(arg),
+                        "back" | "forward" => {
+                            if let Some(t) = tabs.get(active) {
+                                let _ = t.view.evaluate_script(if cmd == "back" { "history.back()" } else { "history.forward()" });
+                            }
+                        }
+                        "reload" => {
+                            if let Some(t) = tabs.get(active) {
+                                let _ = t.view.reload();
+                            }
+                        }
                             "ext" => todo.push(Action::ExtPopup(arg.to_string())),
                         "extmenu" => todo.push(Action::ExtMenu(arg.to_string())),
                         // ---- Manage extensions window ----
@@ -1033,7 +1062,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     for e in exts.iter_mut() {
                         let m = rt
                             .iter()
-                            .find(|r| r.id == e.id)
+                            .find(|r| Some(&r.id) == e.rt_id.as_ref() || r.id == e.id)
                             .or_else(|| rt.iter().find(|r| r.name.eq_ignore_ascii_case(&e.name)))
                             .or_else(|| rt.iter().find(|r| r.name.to_lowercase().contains(&e.name.to_lowercase())));
                         if let Some(r) = m {
@@ -1054,10 +1083,24 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     let all: Vec<_> = rt.iter().map(|r| serde_json::json!({"id": r.id, "name": r.name, "enabled": r.enabled})).collect();
                     let _ = std::fs::write(
                         data_dir.join("extensions_runtime.json"),
-                        serde_json::to_string_pretty(&serde_json::json!({ "extensions": diag, "webview2": all })).unwrap_or_default(),
+                        serde_json::to_string_pretty(&serde_json::json!({ "extensions": diag, "webview2": all, "errors": load_errors })).unwrap_or_default(),
                     );
                     render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                     render_manage(&manage, &exts, &manage_status);
+                }
+                UserEvent::ExtLoaded(folder, res) => {
+                    match res {
+                        Ok(rt) => {
+                            if let Some(e) = exts.iter_mut().find(|e| e.folder == folder) {
+                                e.rt_id = Some(rt.id);
+                            }
+                        }
+                        Err(err) => load_errors.push(format!("{folder}: {err}")),
+                    }
+                    pending_loads = pending_loads.saturating_sub(1);
+                    if pending_loads == 0 {
+                        let _ = proxy.send_event(UserEvent::ExtsChanged);
+                    }
                 }
                 UserEvent::ExtsChanged => {
                     let p = proxy.clone();
@@ -1082,8 +1125,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 },
                 UserEvent::ExtAdded(r, item) => {
+                    let mut added_rt: Option<crate::wv2::RtExt> = None;
                     match r {
                         Ok(rt) => {
+                            added_rt = Some(rt.clone());
                             if !ext_entries.iter().any(|x| x.trim() == item.trim()) {
                                 ext_entries.push(item);
                                 let _ = patch_settings(serde_json::json!({ "extensions": ext_entries }));
@@ -1094,7 +1139,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let keep: Vec<Option<String>> = exts.iter().map(|e| e.rt_id.clone()).collect();
                     let _ = keep;
-                    exts = ext::list(&data_dir, &disabled);
+                    let mut fresh = ext::list(&ext_dir, &disabled, Some(&ext_entries));
+                    for f in &mut fresh {
+                        if let Some(old) = exts.iter().find(|e| e.folder == f.folder) {
+                            f.rt_id = old.rt_id.clone();
+                        }
+                        if let Some(rt) = &added_rt {
+                            if rt.name.eq_ignore_ascii_case(&f.name) && f.rt_id.is_none() {
+                                f.rt_id = Some(rt.id.clone());
+                            }
+                        }
+                    }
+                    exts = fresh;
                     let _ = proxy.send_event(UserEvent::ExtsChanged);
                 }
                 UserEvent::Menu(e) => {
