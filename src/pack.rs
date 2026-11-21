@@ -114,7 +114,10 @@ pub fn cli() -> Result<(), String> {
             "--list-extensions" => {
                 // Diagnostics: list extensions installed in an app's data folder.
                 let dir = PathBuf::from(val(&a)?);
-                println!("{}", serde_json::to_string_pretty(&crate::ext::list(&dir)).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&crate::ext::list(&dir)).unwrap_or_default()
+                );
                 return Ok(());
             }
             "--shortcut" => shortcut = true,

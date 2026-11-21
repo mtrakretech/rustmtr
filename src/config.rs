@@ -95,10 +95,8 @@ impl AppConfig {
     /// `%LOCALAPPDATA%\rustpake\<name>` — survives reboots and app updates.
     pub fn data_dir(&self) -> PathBuf {
         if self.portable {
-            if let Some(dir) = exe_path()
-                .and_then(|p| Some((p.parent()?.to_path_buf(), p.file_stem()?.to_owned())))
-            {
-                return dir.0.join(format!("{}_data", dir.1.to_string_lossy()));
+            if let Some(dir) = exe_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+                return dir.join("data");
             }
         }
         let safe: String = self
