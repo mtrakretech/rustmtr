@@ -312,7 +312,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             "{{OUT}}",
             &default_out().display().to_string().replace('\\', "\\\\"),
         )
-        .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"));
+        .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
+        .replace(
+            "{{START}}",
+            &std::env::var("RUSTPAKE_PAGE").unwrap_or_else(|_| "apps".into()),
+        );
     let mut ctx = wry::WebContext::new(Some(
         dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
@@ -595,8 +599,8 @@ code{background:#0b0d11;padding:1px 6px;border-radius:5px;font-size:12px}
 
 <!-- ============ MY APPS ============ -->
 <section class="page on" id="p-apps">
-  <div class="head"><div class="grow"><h1>My apps</h1><p class="sub" style="margin:0">Everything in your apps folder. Each app = its own folder (exe + json + data) — copy it to share.</p></div>
-    <input class="search" id="q" type="text" placeholder="Search…">
+  <h1>My apps</h1><p class="sub">Each app is its own folder (exe + json + data) — copy the folder to share it.</p>
+  <div class="head"><div class="grow"><input class="search" id="q" type="text" placeholder="🔍 Search apps…"></div>
     <button id="refresh" title="Refresh">⟳</button>
     <button id="updall">⬆ Update all</button>
     <button class="primary" onclick="go('new')">➕ New app</button></div>
@@ -665,7 +669,7 @@ https://chatgpt.com"></textarea></div>
 
 <!-- ============ EXTENSIONS ============ -->
 <section class="page" id="p-exts">
-  <div class="head"><div class="grow"><h1>Extensions</h1><p class="sub" style="margin:0">One shared library in <code>_extensions</code>. Switch each extension on/off per app — no duplicate copies.</p></div>
+  <div class="head"><div class="grow"><h1>Extensions</h1><p class="sub" style="margin:0">One shared library in <code>_extensions</code>. Click an app chip to switch the extension on/off for that app.</p></div>
     <button id="erefresh" title="Refresh">⟳</button></div>
   <div class="card" style="display:flex;gap:8px">
     <input id="elink" type="text" placeholder="Paste Chrome Web Store link or extension id">
@@ -830,6 +834,7 @@ document.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { toast('Do
 $('erefresh').onclick = refreshExts;
 
 refreshApps(); refreshExts();
+if ('{{START}}' !== 'apps') go('{{START}}');
 setInterval(() => { if ($('p-apps').classList.contains('on')) refreshApps(); }, 5000);
 </script></body></html>
 "##;
