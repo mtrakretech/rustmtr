@@ -301,9 +301,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     hide_own_console();
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    // Open at ~80% of the screen, centred, whatever the resolution / scaling.
+    let (mut w, mut h, mut x, mut y) = (1180.0, 820.0, 100.0, 60.0);
+    if let Some(m) = event_loop.primary_monitor() {
+        let sz: LogicalSize<f64> = m.size().to_logical(m.scale_factor());
+        w = (sz.width * 0.8).clamp(900.0, 2200.0);
+        h = (sz.height * 0.85).clamp(620.0, 1500.0);
+        let pos: tao::dpi::LogicalPosition<f64> = m.position().to_logical(m.scale_factor());
+        x = pos.x + (sz.width - w) / 2.0;
+        y = pos.y + (sz.height - h) / 2.0;
+    }
     let window = WindowBuilder::new()
         .with_title(format!("rustpake {}", env!("CARGO_PKG_VERSION")))
-        .with_inner_size(LogicalSize::new(1080, 760))
+        .with_inner_size(LogicalSize::new(w, h))
+        .with_position(tao::dpi::LogicalPosition::new(x, y))
         .with_min_inner_size(LogicalSize::new(820, 560))
         .build(&event_loop)?;
 
@@ -517,8 +528,9 @@ const PAGE: &str = r##"<!doctype html>
 <style>
 :root{--bg:#0e1014;--side:#12151b;--card:#171b22;--card2:#1d222b;--line:#262c37;--text:#e8eaef;--mut:#8b93a5;--acc:#f08a2c;--acc2:#ffb067;--ok:#3fb950;--err:#ff6b62;--warn:#e3b341}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
-.app{display:flex;height:100%}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+body{zoom:var(--z,1)}
+.app{display:flex;height:100vh}
 aside{width:220px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:16px 12px;flex:none}
 .brand{display:flex;gap:10px;align-items:center;padding:4px 8px 18px}
 .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#f08a2c,#c4401a);display:grid;place-items:center;font-size:20px;box-shadow:0 4px 14px rgba(240,138,44,.35)}
@@ -530,7 +542,8 @@ aside{width:220px;background:var(--side);border-right:1px solid var(--line);disp
 .side-foot{margin-top:auto;color:var(--mut);font-size:11.5px;padding:8px}
 .side-foot input{width:100%;margin-top:4px;font-size:12px;padding:6px 8px}
 main{flex:1;overflow:auto}
-.page{display:none;padding:26px 30px;max-width:1100px}.page.on{display:block}
+.page{display:none;padding:28px 34px;max-width:1500px;margin:0 auto}.page.on{display:block}
+#p-new,#p-bulk{max-width:1200px}
 h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mut);margin:0 0 20px}
 .head{display:flex;align-items:flex-end;gap:10px;margin-bottom:18px}.head .grow{flex:1}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px}
@@ -543,14 +556,15 @@ button:hover{border-color:#3a4252;background:#232934}button:disabled{opacity:.5;
 .primary{background:var(--acc);border-color:var(--acc);color:#141414;font-weight:600}.primary:hover{background:var(--acc2);border-color:var(--acc2)}
 .danger:hover{border-color:var(--err);color:var(--err)}
 .big{width:100%;padding:13px;font-size:15px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
 .appc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px;transition:.15s}
 .appc:hover{border-color:#353d4b;transform:translateY(-1px)}
 .appc .top{display:flex;gap:12px;align-items:center}
 .appc .ic{width:44px;height:44px;border-radius:11px;background:#0b0d11;display:grid;place-items:center;overflow:hidden;flex:none}
 .appc .ic img{width:36px;height:36px;object-fit:contain}
 .appc .nm{font-weight:600;font-size:15px;display:flex;align-items:center;gap:7px}
-.appc .url{color:var(--mut);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:210px}
+.appc .url{color:var(--mut);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.appc .top>div:last-child{min-width:0;flex:1}
 .dot{width:8px;height:8px;border-radius:50%;background:#4a5263}.dot.run{background:var(--ok);box-shadow:0 0 8px var(--ok)}
 .tags{display:flex;flex-wrap:wrap;gap:5px}.tag{font-size:11px;padding:2px 8px;border-radius:20px;background:#0b0d11;border:1px solid var(--line);color:var(--mut)}
 .tag.upd{color:var(--warn);border-color:#5a4a1d}
@@ -705,7 +719,9 @@ let tt; function toast(m) { const t = $('toast'); t.textContent = m; t.className
 
 // ---------- my apps ----------
 function refreshApps() { send({cmd:'apps', root: root()}); }
+let lastApps = '';
 function onApps(list) {
+  const sig = JSON.stringify(list); if (sig === lastApps) return; lastApps = sig;
   apps = list; $('napps').textContent = list.length; renderApps();
   const n = list.filter(a => a.outdated).length;
   $('updall').textContent = n ? `⬆ Update all (${n})` : '⬆ Update all'; $('updall').disabled = !n;
@@ -741,6 +757,9 @@ $('apps').addEventListener('click', e => {
   const a = apps[b.dataset.i], act = b.dataset.a;
   if (act === 'delete') { if (!confirm(`Delete "${a.name}"?\n\nThis removes its folder, settings and login data.`)) return; }
   if (act === 'update') toast('Updating ' + a.name + '…');
+  if (act === 'launch') toast((a.running ? 'Showing ' : 'Launching ') + a.name + '…');
+  if (act === 'settings') toast('Opening ' + a.name + '.json in Notepad…');
+  if (act === 'reveal') toast('Opening folder…');
   send({cmd: act, path: a.exe});
 });
 $('out').onchange = () => { refreshApps(); refreshExts(); };
@@ -806,7 +825,7 @@ function onDone(paths, ms, errs) {
   s.querySelectorAll('[data-r]').forEach(b => b.onclick = () => send({cmd:'reveal', path: paths[b.dataset.r]}));
   refreshApps();
 }
-function onError(msg) { busy(false); const s = $(target); s.className = 'status err'; s.textContent = '✖ ' + msg; }
+function onError(msg) { busy(false); toast('✖ ' + msg); const s = $(target); if ($('p-new').classList.contains('on') || $('p-bulk').classList.contains('on')) { s.className = 'status err'; s.textContent = '✖ ' + msg; } }
 
 // ---------- extensions library ----------
 function refreshExts() { send({cmd:'exts', root: root()}); }
@@ -836,5 +855,26 @@ $('erefresh').onclick = refreshExts;
 refreshApps(); refreshExts();
 if ('{{START}}' !== 'apps') go('{{START}}');
 setInterval(() => { if ($('p-apps').classList.contains('on')) refreshApps(); }, 5000);
+
+// ---------- automatic scaling for any screen size ----------
+let userZoom = 1; try { userZoom = parseFloat(localStorage.getItem('rp_zoom')) || 1; } catch {}
+function fit() {
+  // 1.0 at ~1280px wide, grows on big/high-res screens, never below 0.9
+  const auto = Math.min(1.9, Math.max(0.9, window.innerWidth / 1280));
+  const z = auto * userZoom;
+  document.body.style.setProperty('--z', z.toFixed(3));
+  // px inside a zoomed body are multiplied by z on every engine → divide to fill the window exactly
+  document.querySelector('.app').style.height = (window.innerHeight / z) + 'px';
+}
+window.addEventListener('resize', fit); fit();
+window.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  if (e.key === '=' || e.key === '+') userZoom = Math.min(2, userZoom + 0.1);
+  else if (e.key === '-') userZoom = Math.max(0.6, userZoom - 0.1);
+  else if (e.key === '0') userZoom = 1;
+  else return;
+  e.preventDefault(); try { localStorage.setItem('rp_zoom', userZoom); } catch {} fit();
+  toast('Zoom ' + Math.round(userZoom * 100) + '%');
+});
 </script></body></html>
 "##;

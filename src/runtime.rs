@@ -21,7 +21,17 @@ use tray_icon::{
 use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
 
 /// Toolbar height in logical pixels.
-const BAR: f64 = 38.0;
+static UI_SCALE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
+/// UI scale for the toolbar: 1.0 on a ~1600px-wide (logical) screen, bigger on large screens.
+fn ui_scale() -> f64 {
+    *UI_SCALE.get().unwrap_or(&1.0)
+}
+
+/// Toolbar height in logical pixels.
+fn bar_height() -> f64 {
+    (40.0 * ui_scale()).round()
+}
 
 /// Hosts that must stay inside the app (and may open real popups) so sign-in flows work.
 const AUTH_HOSTS: &[&str] = &[
@@ -313,7 +323,7 @@ const PAGE_JS: &str = r#"
 const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
 :root{--bg:#f1f3f4;--tab:#fff;--tx:#1f1f1f;--mut:#5f6368;--hov:#e2e4e7;--acc:#e2862a}
 @media (prefers-color-scheme:dark){:root{--bg:#1f2023;--tab:#35363a;--tx:#e8eaed;--mut:#9aa0a6;--hov:#2d2e31}}
-*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font:12.5px "Segoe UI",system-ui,sans-serif;user-select:none}
+*{box-sizing:border-box}/*ZOOM*/html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font:13px "Segoe UI",system-ui,sans-serif;user-select:none}
 .bar{display:flex;align-items:center;height:100%;padding:0 6px;gap:4px}
 .tabs{display:flex;gap:3px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;align-items:center;height:100%}
 .tab{display:flex;align-items:center;gap:7px;height:30px;padding:0 6px 0 10px;border-radius:8px;min-width:60px;max-width:220px;flex:0 1 200px;cursor:default}
@@ -525,7 +535,7 @@ fn make_tab(
 fn make_bar(web: &mut WebContext, window: &Window, c: &Ctx, bounds: Rect) -> wry::Result<WebView> {
     let p = c.proxy.clone();
     let b = base_builder(web, c)
-        .with_html(BAR_HTML)
+        .with_html(BAR_HTML.replace("/*ZOOM*/", &format!("body{{zoom:{:.3}}}", ui_scale())))
         .with_bounds(bounds)
         .with_ipc_handler(move |req| {
             let _ = p.send_event(UserEvent::Ipc {
@@ -642,6 +652,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         wb = wb.with_window_icon(Icon::from_rgba(rgba.clone(), *w, *h).ok());
     }
     let window = wb.build(&event_loop)?;
+    if let Some(m) = window.current_monitor() {
+        let w = m.size().to_logical::<f64>(m.scale_factor()).width;
+        let _ = UI_SCALE.set((w / 1600.0).clamp(1.0, 1.6));
+    }
     let mut fullscreen = cfg.fullscreen;
     if fullscreen {
         window.set_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -670,7 +684,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let toolbar = cfg.toolbar;
-    let bar_h = move |fs: bool| if toolbar && !fs { BAR } else { 0.0 };
+    let bar_h = move |fs: bool| if toolbar && !fs { bar_height() } else { 0.0 };
 
     let mut next_id: u32 = 1;
     let mut tabs: Vec<Tab> = vec![];
@@ -707,7 +721,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             next_id += 1;
         }
         bar = if toolbar {
-            Some(make_bar(&mut web, &window, &c, rect(0.0, 0.0, w, BAR))?)
+            Some(make_bar(
+                &mut web,
+                &window,
+                &c,
+                rect(0.0, 0.0, w, bar_height()),
+            )?)
         } else {
             None
         };
@@ -1084,7 +1103,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     unsafe {
                                         menu.show_context_menu_for_hwnd(
                                             window.hwnd() as _,
-                                            Some(LogicalPosition::new(w - 240.0, BAR).into()),
+                                            Some(LogicalPosition::new(w - 240.0, bar_height()).into()),
                                         );
                                     }
                                 }
@@ -1522,7 +1541,7 @@ fn layout(window: &Window, tabs: &[Tab], bar: &Option<WebView>, top: f64) {
     let (w, h) = win_size(window);
     if let Some(b) = bar {
         let _ = b.set_visible(top > 0.0);
-        let _ = b.set_bounds(rect(0.0, 0.0, w, BAR));
+        let _ = b.set_bounds(rect(0.0, 0.0, w, bar_height()));
     }
     for t in tabs {
         let _ = t.view.set_bounds(rect(0.0, top, w, h - top));

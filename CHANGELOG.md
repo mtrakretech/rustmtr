@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.2 — 2026-11-21
+- **GUI fits any screen**: opens at ~80% of the monitor, centred; everything scales with the window
+  (bigger text on large / high-res screens); `Ctrl` `+` `−` `0` for your own zoom (remembered)
+- App cards: buttons no longer lose clicks during the auto-refresh; instant feedback toasts;
+  errors are shown as toasts on every page
+- App top bar scales up on large screens (taller bar, bigger text and icons)
+
 ## v0.5.1 — 2026-11-21
 - ＋ sits right after the last tab (like Chrome)
 - **Address bar**: 🌐 button or `Ctrl+L` / `F6` — edit the current tab's URL (or type a search)
