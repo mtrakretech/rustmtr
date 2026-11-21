@@ -64,6 +64,9 @@ jobs:
           Start-Sleep -Seconds 15
           if ($p.HasExited) { Write-Error "app exited early (code $($p.ExitCode))"; Get-Content "dist\$env:APP_NAME\data\error.log" -ErrorAction SilentlyContinue; exit 1 }
           Stop-Process -Id $p.Id -Force
+          Get-ChildItem -Recurse -Depth 3 "dist\$env:APP_NAME" | Select-Object -First 40 FullName
+          Get-ChildItem -Recurse -Depth 2 "$env:LOCALAPPDATA\rustpake" -ErrorAction SilentlyContinue | Select-Object -First 20 FullName
+          Get-ChildItem "dist\$env:APP_NAME\data\*.log" -ErrorAction SilentlyContinue | Get-Content
           if (!(Test-Path "dist\$env:APP_NAME\data\profile")) { Write-Error "portable profile not created in app folder"; exit 1 }
           Write-Host "OK: app ran; profile stored inside its own folder"
 
