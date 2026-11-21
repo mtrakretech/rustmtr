@@ -11,7 +11,13 @@ USAGE:
 OPTIONS:
     -n, --name <NAME>            App name (default: derived from the domain)
     -i, --icon <FILE>            Icon file (.png/.ico/.jpg/.webp). Default: site favicon
-    -o, --out <DIR>              Output folder (default: current folder)
+    -o, --out <DIR>              Root folder (default: C:\mtrrust). App goes in <DIR>\<Name>\
+        --bulk <FILE>            Create many apps; each line: Name | URL | ext-link ext-link…
+        --shortcut               Also create a desktop shortcut
+        --no-tabs                Single page, no tabs
+        --no-toolbar             Hide the top bar (tabs/extensions/pin/menu)
+        --tab <URL>              Extra tab in the tab group (repeatable)
+        --not-portable           Keep login data in %LOCALAPPDATA% instead of the app folder
     -W, --width <PX>             Window width  (default 1200)
     -H, --height <PX>            Window height (default 800)
         --min-width <PX>         Minimum width  (default 400)
@@ -60,7 +66,9 @@ pub fn cli() -> Result<(), String> {
     let mut url: Option<String> = None;
     let mut name: Option<String> = None;
     let mut icon: Option<PathBuf> = None;
-    let mut out = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut out = default_root();
+    let mut bulk: Option<PathBuf> = None;
+    let mut shortcut = false;
 
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -101,16 +109,48 @@ pub fn cli() -> Result<(), String> {
             "--devtools" => cfg.devtools = true,
             "-e" | "--extension" => cfg.extensions.push(val(&a)?),
             "--portable" => cfg.portable = true,
+            "--not-portable" => cfg.portable = false,
+            "--bulk" => bulk = Some(val(&a)?.into()),
+            "--list-extensions" => {
+                // Diagnostics: list extensions installed in an app's data folder.
+                let dir = PathBuf::from(val(&a)?);
+                println!("{}", serde_json::to_string_pretty(&crate::ext::list(&dir)).unwrap_or_default());
+                return Ok(());
+            }
+            "--shortcut" => shortcut = true,
+            "--no-tabs" => cfg.tabs = false,
+            "--no-toolbar" => cfg.toolbar = false,
+            "--tab" => cfg.tab_urls.push(val(&a)?),
             s if s.starts_with('-') => return Err(format!("unknown option {s} (see --help)")),
             s => url = Some(s.to_string()),
         }
+    }
+    if let Some(file) = bulk {
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let mut failed = 0;
+        for r in bulk_build(&text, &cfg, &out, shortcut) {
+            if let Err(e) = r {
+                eprintln!("✖ {e}");
+                failed += 1;
+            }
+        }
+        return if failed == 0 {
+            Ok(())
+        } else {
+            Err(format!("{failed} app(s) failed"))
+        };
     }
     let url = url.ok_or("missing URL (see --help)")?;
     let icon = match icon {
         Some(p) => Some(image::open(&p).map_err(|e| format!("icon {}: {e}", p.display()))?),
         None => None,
     };
-    build(cfg, url, name, icon, out).map(|_| ())
+    let exe = build(cfg, url, name.clone(), icon, out)?;
+    if shortcut {
+        create_shortcut(&exe, &exe.file_stem().unwrap_or_default().to_string_lossy());
+    }
+    Ok(())
 }
 
 fn interactive() -> Result<(), String> {
@@ -128,7 +168,7 @@ fn interactive() -> Result<(), String> {
     let tray = prompt("Hide to tray on close? [y/N]: ")?;
     let mut cfg = AppConfig::default();
     cfg.tray = tray.eq_ignore_ascii_case("y");
-    let out = std::env::current_dir().map_err(|e| e.to_string())?;
+    let out = default_root();
     let r = build(cfg, url, (!name.is_empty()).then_some(name), None, out).map(|_| ());
     pause_if_double_clicked();
     r
@@ -191,15 +231,32 @@ pub fn build(
     }
 
     program.extend(encode_payload(&cfg));
-    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let file_stem: String = cfg
         .name
         .chars()
         .map(|c| if r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
         .collect();
-    let target = out.join(format!("{file_stem}{ext}"));
-    std::fs::write(&target, &program).map_err(|e| format!("write {}: {e}", target.display()))?;
+    // Every app gets its own folder: <root>\<Name>\{Name.exe, Name.json, data\}
+    let app_dir = out.join(&file_stem);
+    std::fs::create_dir_all(&app_dir).map_err(|e| format!("{}: {e}", app_dir.display()))?;
+    let target = app_dir.join(format!("{file_stem}{ext}"));
+    std::fs::write(&target, &program).map_err(|e| {
+        format!(
+            "write {}: {e} (is the app still running? quit it from the tray first)",
+            target.display()
+        )
+    })?;
+    // Pre-install extensions so the folder is complete before it's ever run or shared.
+    if cfg.portable && !cfg.extensions.is_empty() {
+        for e in crate::ext::sync(
+            &cfg.extensions,
+            &cfg.disabled_extensions,
+            &app_dir.join("data"),
+        ) {
+            eprintln!("extension: {e}");
+        }
+    }
     crate::config::write_settings(&cfg, &target.with_extension("json"))
         .map_err(|e| format!("write settings: {e}"))?;
     #[cfg(unix)]
@@ -222,6 +279,86 @@ pub fn build(
         println!("  profile/login data: {}", cfg.data_dir().display());
     }
     Ok(target)
+}
+
+/// Default root for apps: C:\mtrrust on Windows, ~/mtrrust elsewhere.
+pub fn default_root() -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(r"C:\mtrrust")
+    } else {
+        dirs::home_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("mtrrust")
+    }
+}
+
+/// One app per line: `Name | URL | ext-link ext-link …` (name and extensions optional;
+/// a bare URL works too). Lines starting with # are ignored.
+pub fn parse_bulk(text: &str) -> Vec<(Option<String>, String, Vec<String>)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let parts: Vec<&str> = l.split('|').map(str::trim).collect();
+            let (name, url, exts) = match parts.as_slice() {
+                [url] => (None, *url, ""),
+                [name, url] => (Some(*name), *url, ""),
+                [name, url, exts, ..] => (Some(*name), *url, *exts),
+                [] => (None, "", ""),
+            };
+            (
+                name.filter(|n| !n.is_empty()).map(String::from),
+                url.to_string(),
+                exts.split([' ', ',', ';'])
+                    .filter(|e| !e.is_empty())
+                    .map(String::from)
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+pub fn bulk_build(
+    text: &str,
+    base: &AppConfig,
+    out: &std::path::Path,
+    shortcut: bool,
+) -> Vec<Result<PathBuf, String>> {
+    parse_bulk(text)
+        .into_iter()
+        .map(|(name, url, exts)| {
+            let mut cfg = base.clone();
+            cfg.extensions.extend(exts);
+            let exe = build(cfg, url.clone(), name, None, out.to_path_buf())
+                .map_err(|e| format!("{url}: {e}"))?;
+            if shortcut {
+                create_shortcut(&exe, &exe.file_stem().unwrap_or_default().to_string_lossy());
+            }
+            Ok(exe)
+        })
+        .collect()
+}
+
+/// Desktop shortcut (.lnk) pointing at the exe.
+pub fn create_shortcut(exe: &std::path::Path, name: &str) {
+    #[cfg(windows)]
+    {
+        let Some(desktop) = dirs::desktop_dir() else {
+            return;
+        };
+        let lnk = desktop.join(format!("{name}.lnk"));
+        let q = |p: &std::path::Path| p.display().to_string().replace('\'', "''");
+        let dir = exe.parent().map(q).unwrap_or_default();
+        let script = format!(
+            "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.IconLocation='{},0';$s.Save()",
+            q(&lnk), q(exe), dir, q(exe)
+        );
+        let _ = crate::runtime::hidden("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .status();
+    }
+    #[cfg(not(windows))]
+    let _ = (exe, name);
 }
 
 fn fetch_favicon(host: &str) -> Option<image::DynamicImage> {
@@ -313,5 +450,21 @@ mod tests {
         assert_eq!(title_from_host("web.telegram.org"), "Telegram");
         assert_eq!(title_from_host("www.youtube.com"), "Youtube");
         assert_eq!(title_from_host("localhost"), "Localhost");
+    }
+
+    #[test]
+    fn bulk_lines() {
+        let v = parse_bulk("# comment\nhttps://a.com\nSnap | https://web.snapchat.com | id1, id2\n\nTG|https://web.telegram.org/a/");
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0], (None, "https://a.com".into(), vec![]));
+        assert_eq!(
+            v[1],
+            (
+                Some("Snap".into()),
+                "https://web.snapchat.com".into(),
+                vec!["id1".into(), "id2".into()]
+            )
+        );
+        assert_eq!(v[2].0.as_deref(), Some("TG"));
     }
 }

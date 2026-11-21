@@ -42,6 +42,12 @@ struct Req {
     no_context_menu: bool,
     portable: bool,
     extensions: String,
+    tabs: bool,
+    toolbar: bool,
+    tab_urls: String,
+    shortcut: bool,
+    /// Bulk mode: one app per line `Name | URL | ext ext`.
+    bulk: String,
 }
 
 enum UserEvent {
@@ -50,9 +56,14 @@ enum UserEvent {
 }
 
 fn default_out() -> PathBuf {
-    dirs::desktop_dir()
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(std::env::temp_dir)
+    crate::pack::default_root()
+}
+
+fn lines(s: &str) -> Vec<String> {
+    s.lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// Close the console window Windows opens when the exe is double-clicked from Explorer.
@@ -68,8 +79,10 @@ fn hide_own_console() {
     }
 }
 
-fn do_build(r: Req) -> Result<PathBuf, String> {
-    if r.url.trim().is_empty() {
+/// Returns the created exe paths (one, or many in bulk mode) and per-line errors.
+fn do_build(r: Req) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+    let is_bulk = !r.bulk.trim().is_empty();
+    if !is_bulk && r.url.trim().is_empty() {
         return Err("Please enter a URL".into());
     }
     let cfg = AppConfig {
@@ -87,12 +100,10 @@ fn do_build(r: Req) -> Result<PathBuf, String> {
         devtools: r.devtools,
         disable_context_menu: r.no_context_menu,
         portable: r.portable,
-        extensions: r
-            .extensions
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect(),
+        extensions: lines(&r.extensions),
+        tabs: r.tabs,
+        toolbar: r.toolbar,
+        tab_urls: lines(&r.tab_urls),
         ..Default::default()
     };
     let icon = match r.icon {
@@ -106,14 +117,31 @@ fn do_build(r: Req) -> Result<PathBuf, String> {
     } else {
         PathBuf::from(r.out.trim())
     };
+    if is_bulk {
+        let (mut ok, mut errs) = (vec![], vec![]);
+        for res in crate::pack::bulk_build(&r.bulk, &cfg, &out, r.shortcut) {
+            match res {
+                Ok(p) => ok.push(p),
+                Err(e) => errs.push(e),
+            }
+        }
+        if ok.is_empty() && !errs.is_empty() {
+            return Err(errs.join("\n"));
+        }
+        return Ok((ok, errs));
+    }
     let name = r.name.trim();
-    crate::pack::build(
+    let exe = crate::pack::build(
         cfg,
         r.url.trim().to_string(),
         (!name.is_empty()).then(|| name.to_string()),
         icon,
         out,
-    )
+    )?;
+    if r.shortcut {
+        crate::pack::create_shortcut(&exe, &exe.file_stem().unwrap_or_default().to_string_lossy());
+    }
+    Ok((vec![exe], vec![]))
 }
 
 fn spawn(cmd: &str, args: &[&str]) {
@@ -181,10 +209,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     std::thread::spawn(move || {
                         let t = std::time::Instant::now();
                         let js = match do_build(r) {
-                            Ok(path) => format!(
-                                "onDone({}, {})",
-                                serde_json::to_string(&path.display().to_string()).unwrap(),
-                                t.elapsed().as_millis()
+                            Ok((paths, errs)) => format!(
+                                "onDone({}, {}, {})",
+                                serde_json::to_string(
+                                    &paths
+                                        .iter()
+                                        .map(|p| p.display().to_string())
+                                        .collect::<Vec<_>>()
+                                )
+                                .unwrap(),
+                                t.elapsed().as_millis(),
+                                serde_json::to_string(&errs).unwrap()
                             ),
                             Err(e) => format!("onError({})", serde_json::to_string(&e).unwrap()),
                         };
@@ -255,11 +290,23 @@ button:hover{filter:brightness(1.15)}
 .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chip{padding:5px 10px;font-size:12px;border-radius:20px;background:#0c0e12;border:1px solid var(--line)}
 .small{font-size:11.5px;color:var(--mut);margin-top:6px}
+.modes{display:flex;gap:6px;margin-bottom:12px}.mode{flex:1}.mode.on{background:var(--acc);color:#111;font-weight:600}
+.row1{display:flex;gap:6px;align-items:center;margin-top:6px}.row1 button{padding:6px 10px}
+code{background:#0c0e12;padding:1px 5px;border-radius:4px}
 </style></head><body><div class="wrap">
 <header><div class="logo">🦀</div><div><h1>rustpake <span class="sub">v{{VERSION}}</span></h1>
 <div class="sub">Turn any website into a fast Windows app — stays logged in after restart.</div></div></header>
 
-<div class="card">
+<div class="modes"><button class="mode on" data-m="single">Single app</button><button class="mode" data-m="bulk">Bulk create</button></div>
+<div class="card" id="bulkcard" style="display:none">
+  <label>One app per line — <code>Name | URL | extension links (space separated)</code></label>
+  <textarea id="bulk" style="min-height:150px" placeholder="Telegram | https://web.telegram.org/a/
+Snapchat | https://web.snapchat.com | https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh
+WhatsApp | https://web.whatsapp.com
+https://chatgpt.com"></textarea>
+  <div class="small">Options and extensions below apply to every app. Each app gets its own folder.</div>
+</div>
+<div class="card" id="singlecard">
   <label>Website URL</label>
   <input id="url" type="text" placeholder="https://web.telegram.org/a/" autofocus>
   <div class="presets">
@@ -279,7 +326,10 @@ button:hover{filter:brightness(1.15)}
     </div>
     <input id="iconfile" type="file" accept="image/*,.ico" hidden>
   </div>
-  <div style="margin-top:12px"><label>Save to folder</label><input id="out" type="text" value="{{OUT}}"></div>
+</div>
+<div class="card">
+  <label>Install folder — each app goes in its own sub-folder (exe + json + data). Copy that folder to share.</label>
+  <input id="out" type="text" value="{{OUT}}">
 </div>
 
 <div class="card">
@@ -292,8 +342,13 @@ button:hover{filter:brightness(1.15)}
     <label><input type="checkbox" id="always_on_top"> Always on top</label>
     <label><input type="checkbox" id="devtools"> Enable DevTools</label>
     <label><input type="checkbox" id="no_context_menu"> Disable right-click</label>
-    <label><input type="checkbox" id="portable"> Portable (login data next to exe)</label>
+    <label><input type="checkbox" id="portable" checked> Portable (login + extensions in app folder)</label>
+    <label><input type="checkbox" id="tabs" checked> Tabs (tab group, open links in new tab)</label>
+    <label><input type="checkbox" id="toolbar" checked> Top bar (tabs · extensions · 📌 · ⋮)</label>
+    <label><input type="checkbox" id="shortcut" checked> Desktop shortcut</label>
   </div>
+  <div style="margin-top:14px"><label>Tab group — extra URLs opened as tabs on first launch, one per line (optional)</label>
+    <textarea id="tab_urls" style="min-height:44px" placeholder="https://web.telegram.org/a/#@channel"></textarea></div>
   <div style="margin-top:14px"><label>Chrome extensions — paste Web Store links, one per line</label>
     <textarea id="extensions" placeholder="https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"></textarea>
     <div class="presets"><button class="chip" id="ubo">+ uBlock Origin Lite</button></div>
@@ -334,23 +389,36 @@ $('iconfile').onchange = async e => {
 $('url').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click() });
 $('go').onclick = () => {
   const b = { cmd: 'build', icon: iconBytes };
-  ['url','name','out','user_agent','inject_css','extensions'].forEach(k => b[k] = $(k).value);
+  ['url','name','out','user_agent','inject_css','extensions','tab_urls'].forEach(k => b[k] = $(k).value);
   ['width','height'].forEach(k => b[k] = parseInt($(k).value) || 0);
   b.zoom = parseFloat($('zoom').value) || 1;
-  ['tray','single_instance','external_links','maximized','start_hidden','always_on_top','devtools','no_context_menu','portable'].forEach(k => b[k] = $(k).checked);
+  ['tray','single_instance','external_links','maximized','start_hidden','always_on_top','devtools','no_context_menu','portable','tabs','toolbar','shortcut'].forEach(k => b[k] = $(k).checked);
+  b.bulk = mode === 'bulk' ? $('bulk').value : '';
   $('go').disabled = true; $('go').textContent = 'Creating…';
   $('status').className = 'status';
   window.ipc.postMessage(JSON.stringify(b));
 };
-function reset() { $('go').disabled = false; $('go').textContent = '⚡ Create app'; }
-function onDone(path, ms) {
-  reset(); last = path;
+let mode = 'single';
+document.querySelectorAll('.mode').forEach(m => m.onclick = () => {
+  mode = m.dataset.m;
+  document.querySelectorAll('.mode').forEach(x => x.classList.toggle('on', x === m));
+  $('bulkcard').style.display = mode === 'bulk' ? '' : 'none';
+  $('singlecard').style.display = mode === 'bulk' ? 'none' : '';
+  $('go').textContent = mode === 'bulk' ? '⚡ Create all apps' : '⚡ Create app';
+});
+function reset() { $('go').disabled = false; $('go').textContent = mode === 'bulk' ? '⚡ Create all apps' : '⚡ Create app'; }
+function onDone(paths, ms, errs) {
+  reset(); last = paths[0];
   $('status').className = 'status ok';
-  $('status').innerHTML = `<b style="color:var(--ok)">✔ App created in ${ms} ms</b><div class="path"></div>
-    <div class="small" style="margin:-4px 0 10px">Settings JSON saved next to it — share the .exe + .json together.</div>
-    <div class="btns"><button onclick="ipc.postMessage(JSON.stringify({cmd:'launch',path:last}))">▶ Launch</button>
-    <button onclick="ipc.postMessage(JSON.stringify({cmd:'reveal',path:last}))">📁 Show in folder</button></div>`;
-  $('status').querySelector('.path').textContent = path;
+  const rows = paths.map((p, i) => `<div class="row1"><div class="path" style="margin:0;flex:1"></div>
+    <button data-l="${i}">▶ Launch</button><button data-r="${i}">📁</button></div>`).join('');
+  $('status').innerHTML = `<b style="color:var(--ok)">✔ ${paths.length} app${paths.length>1?'s':''} created in ${ms} ms</b>
+    <div class="small" style="margin:4px 0 10px">Settings JSON + data folder are inside each app folder — copy the whole folder to share.</div>${rows}
+    ${errs.length?`<div style="color:var(--err);margin-top:8px;white-space:pre-wrap"></div>`:''}`;
+  $('status').querySelectorAll('.path').forEach((d, i) => d.textContent = paths[i]);
+  if (errs.length) $('status').lastElementChild.textContent = '✖ ' + errs.join('\n✖ ');
+  $('status').querySelectorAll('[data-l]').forEach(b => b.onclick = () => ipc.postMessage(JSON.stringify({cmd:'launch', path: paths[b.dataset.l]})));
+  $('status').querySelectorAll('[data-r]').forEach(b => b.onclick = () => ipc.postMessage(JSON.stringify({cmd:'reveal', path: paths[b.dataset.r]})));
 }
 function onError(msg) { reset(); $('status').className = 'status err'; $('status').textContent = '✖ ' + msg; }
 </script></body></html>"##;

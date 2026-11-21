@@ -34,7 +34,15 @@ jobs:
       - name: Build release
         run: cargo build --release --locked
 
-      - name: Pack apps
+      - name: No VC++ runtime dependency (runs on a clean PC)
+        shell: pwsh
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("target\release\rustpake.exe")
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          if ($text -match 'VCRUNTIME140\.dll|vcruntime140\.dll') { Write-Error "exe still imports VCRUNTIME140.dll"; exit 1 }
+          Write-Host "OK: statically linked C runtime"
+
+      - name: Pack app
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -42,41 +50,56 @@ jobs:
           $url   = "${{ github.event.inputs.url }}";   if (-not $url)   { $url = "https://web.telegram.org/a/" }
           $name  = "${{ github.event.inputs.name }}";  if (-not $name)  { $name = "Telegram" }
           $flags = "${{ github.event.inputs.flags }}"; if (-not $flags) { $flags = "--tray" }
-          $sw = [Diagnostics.Stopwatch]::StartNew()
           & dist\rustpake.exe $url --name $name -o dist @($flags -split ' ' | Where-Object { $_ })
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Write-Host "Packed in $($sw.ElapsedMilliseconds) ms"
-          Get-ChildItem dist | Format-Table Name, Length
+          Get-ChildItem -Recurse dist | Format-Table FullName, Length
+          "APP_NAME=$name" | Out-File -Append $env:GITHUB_ENV
 
-      - name: Smoke test packed app
+      - name: Smoke test packed app (tabs + toolbar)
         shell: pwsh
         run: |
-          $exe = Get-ChildItem dist\*.exe | Where-Object Name -ne 'rustpake.exe' | Select-Object -First 1
-          $p = Start-Process $exe.FullName -PassThru
+          $exe = "dist\$env:APP_NAME\$env:APP_NAME.exe"
+          if (!(Test-Path "dist\$env:APP_NAME\$env:APP_NAME.json")) { Write-Error "settings json missing"; exit 1 }
+          $p = Start-Process $exe -PassThru
           Start-Sleep -Seconds 15
-          if ($p.HasExited) { Write-Error "app exited early (code $($p.ExitCode))"; exit 1 }
-          $profile = Join-Path $env:LOCALAPPDATA "rustpake"
-          Get-ChildItem -Recurse -Depth 2 $profile | Select-Object -First 15 FullName
+          if ($p.HasExited) { Write-Error "app exited early (code $($p.ExitCode))"; Get-Content "dist\$env:APP_NAME\data\error.log" -ErrorAction SilentlyContinue; exit 1 }
           Stop-Process -Id $p.Id -Force
-          Write-Host "OK: app stayed running and created its persistent profile"
+          if (!(Test-Path "dist\$env:APP_NAME\data\profile")) { Write-Error "portable profile not created in app folder"; exit 1 }
+          Write-Host "OK: app ran; profile stored inside its own folder"
 
-      - name: Test extensions + JSON settings
+      - name: Test extensions (Web Store link → installed, id pinned, popup found)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force exttest | Out-Null
-          & dist\rustpake.exe https://example.com --name ExtTest -o exttest --portable `
+          & dist\rustpake.exe https://example.com --name ExtTest -o exttest `
             -e "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"
-          if (!(Test-Path exttest\ExtTest.json)) { Write-Error "settings json missing"; exit 1 }
-          Get-Content exttest\ExtTest.json
-          $p = Start-Process exttest\ExtTest.exe -PassThru
-          Start-Sleep -Seconds 20
-          if ($p.HasExited) { Write-Error "app exited early"; exit 1 }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $list = & dist\rustpake.exe --list-extensions exttest\ExtTest\data | ConvertFrom-Json
+          $list | Format-List id, name, popup, enabled
+          $e = $list | Where-Object id -eq "ddkjiahejlhfcafbddmgiahcphecmpfh"
+          if (!$e) { Write-Error "uBlock not installed with its Web Store id"; exit 1 }
+          if (!$e.popup) { Write-Error "no popup page found"; exit 1 }
+          $p = Start-Process exttest\ExtTest\ExtTest.exe -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Error "app with extension exited early"; exit 1 }
           Stop-Process -Id $p.Id -Force
-          $m = "exttest\ExtTest_data\extensions\ddkjiahejlhfcafbddmgiahcphecmpfh\manifest.json"
-          if (Test-Path exttest\ExtTest_data\extensions.log) { Get-Content exttest\ExtTest_data\extensions.log }
-          if (!(Test-Path $m)) { Write-Error "uBlock Origin Lite was not installed"; exit 1 }
-          (Get-Content $m -Raw | ConvertFrom-Json) | Select-Object name, version, manifest_version
-          Write-Host "OK: extension installed from Web Store link, portable data next to exe"
+          Write-Host "OK: $($e.name) installed, popup $($e.popup)"
+
+      - name: Test bulk create
+        shell: pwsh
+        run: |
+          @"
+          # name | url | extensions
+          One | https://example.com
+          Two | https://example.org | ddkjiahejlhfcafbddmgiahcphecmpfh
+          https://example.net
+          "@ | Set-Content bulk.txt
+          & dist\rustpake.exe --bulk bulk.txt -o bulktest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($n in "One","Two","Example") {
+            if (!(Test-Path "bulktest\$n\$n.exe")) { Write-Error "bulk: $n.exe missing"; exit 1 }
+          }
+          if (!(Test-Path "bulktest\Two\data\extensions\ddkjiahejlhfcafbddmgiahcphecmpfh\manifest.json")) { Write-Error "bulk: extension missing"; exit 1 }
+          Write-Host "OK: bulk created 3 apps"
 
       - name: Smoke test packer GUI
         shell: pwsh
@@ -87,18 +110,25 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "OK: packer GUI opened"
 
+      - name: Bundle release files
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "dist\$env:APP_NAME\data" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "dist\$env:APP_NAME" -DestinationPath "dist\$env:APP_NAME.zip" -Force
+          Get-ChildItem dist | Format-Table Name, Length
+
       - uses: actions/upload-artifact@v4
         with:
           name: rustpake-windows
           path: |
-            dist/*.exe
-            dist/*.json
+            dist/rustpake.exe
+            dist/*.zip
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.exe
-            dist/*.json
+            dist/rustpake.exe
+            dist/*.zip
           generate_release_notes: true

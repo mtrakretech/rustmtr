@@ -36,8 +36,19 @@ pub struct AppConfig {
     pub disable_context_menu: bool,
     /// Chrome Web Store links / extension IDs / local paths (unpacked folder, .crx or .zip).
     pub extensions: Vec<String>,
-    /// Keep the browser profile (logins) next to the exe instead of %LOCALAPPDATA%.
+    /// Extension ids that are installed but switched off (tray / ⋮ menu toggles this).
+    pub disabled_extensions: Vec<String>,
+    /// Keep the browser profile, logins and extensions in `data\` next to the exe (default).
+    /// Copying the app folder to another PC then carries everything.
     pub portable: bool,
+    /// Top bar with tabs, extension buttons, pin and menu.
+    pub toolbar: bool,
+    /// Allow several tabs in one window (tab group).
+    pub tabs: bool,
+    /// Tabs opened on first launch (tab group). Empty = just `url`.
+    pub tab_urls: Vec<String>,
+    /// Reopen the tabs that were open last time.
+    pub restore_tabs: bool,
     /// PNG bytes of the window/tray icon (embedded only, never written to the JSON).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_png: Option<Vec<u8>>,
@@ -68,7 +79,12 @@ impl Default for AppConfig {
             single_instance: true,
             disable_context_menu: false,
             extensions: vec![],
-            portable: false,
+            disabled_extensions: vec![],
+            portable: true,
+            toolbar: true,
+            tabs: true,
+            tab_urls: vec![],
+            restore_tabs: true,
             icon_png: None,
         }
     }
@@ -126,7 +142,7 @@ pub fn settings_path() -> Option<PathBuf> {
     exe_path().map(|p| p.with_extension("json"))
 }
 
-pub const SETTINGS_HELP: &str = "Edit this file and restart the app (no rebuild needed). Copy the .exe together with this .json to share. extensions: Chrome Web Store links or IDs. portable: true keeps login data next to the exe.";
+pub const SETTINGS_HELP: &str = "Edit and restart the app (no rebuild). Share the whole app folder (exe + json + data). extensions: Chrome Web Store links or IDs. portable: true keeps login/extensions in data\\ next to the exe. tabs/tab_urls: tab group. always_on_top: pin.";
 
 /// Embedded config with the sidecar JSON (if any) merged on top.
 pub fn read_embedded() -> Option<AppConfig> {
@@ -150,6 +166,23 @@ pub fn read_embedded() -> Option<AppConfig> {
         }
     }
     serde_json::from_value(base).ok()
+}
+
+/// Update one or more keys in the settings JSON on disk (keeps the user's other edits).
+pub fn patch_settings(patch: serde_json::Value) -> std::io::Result<()> {
+    let Some(sp) = settings_path() else {
+        return Ok(());
+    };
+    let mut v: serde_json::Value = std::fs::read_to_string(&sp)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let (serde_json::Value::Object(m), serde_json::Value::Object(p)) = (&mut v, patch) {
+        for (k, val) in p {
+            m.insert(k, val);
+        }
+    }
+    std::fs::write(sp, serde_json::to_string_pretty(&v)?)
 }
 
 /// Write the settings JSON next to an exe (used by the packer and on first app launch).
