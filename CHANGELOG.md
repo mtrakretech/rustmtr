@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.0 — 2026-11-21
+- **Tabs / tab groups** with restore; right-click link → new tab / browser / copy; middle & Ctrl+click
+- **Top bar**: tabs, extension buttons (open popup), 📌 pin on top, ⋮ menu
+- **Extension popups & options** in a centred window; enable/disable per extension from tray/⋮
+- Extensions keep their Web Store id (key from CRX) so popups work
+- **Sign-in popups** (Google, Microsoft, Apple, Facebook, GitHub, captchas) open as real popups
+- **C:\mtrrust\<Name>\** folder per app (exe + json + data); portable by default
+- Extensions pre-installed at pack time → app folder is complete and shareable
+- **No VC++ runtime needed** (static CRT) — copy folder, double-click, works
+- Tray/⋮: Start with Windows, desktop shortcut, open app folder, clear data & log out
+- **Bulk create** (GUI tab + `--bulk file`), desktop shortcut option
+- Release ships `rustpake.exe` + a ready `Telegram.zip` app folder
+
 ## v0.3.0 — 2026-11-21
 - **Chrome extensions**: paste Web Store links (GUI, JSON or `-e`); auto-downloaded & unpacked on launch
 - **Per-app `<Name>.json` settings** next to the exe — edit and restart, no rebuild

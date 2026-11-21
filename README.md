@@ -65,6 +65,59 @@ Each app gets its own persistent browser profile at:
 
 Log in once; restart your PC; you're still logged in. Delete that folder to log out / reset.
 
+## Where apps live
+
+Every app gets its own folder (default root **`C:\mtrrust`**):
+
+```
+C:\mtrrust\
+├─ Telegram\
+│  ├─ Telegram.exe       ← double-click
+│  ├─ Telegram.json      ← settings (edit, no rebuild)
+│  └─ data\              ← login/profile, extensions, tabs, window state
+└─ Snapchat\ …
+```
+
+**Share:** copy the app folder to another PC and double-click the exe. There's nothing to install:
+the C runtime is built in and WebView2 ships with Windows 10/11. If you copy `data\` as well,
+the other PC is already logged in, so treat that folder like a password. Leave it out (or use
+⋮ → *Clear data & log out* first) to share a logged-out copy.
+
+## The app window
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ [🟦 Chats ×] [🟦 Channel ×]  ＋  │ 🧩 🛡️  📌  ⋮                     │  ← top bar
+├──────────────────────────────────────────────────────────────────┤
+│                         website                                  │
+```
+
+- **Tabs**: `＋`, `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, middle-click a tab to close. Open tabs come back next launch.
+- **Links**: right-click a link → *Open link in new tab / Open in browser / Copy link address*;
+  middle-click or `Ctrl+click` opens a new tab. Links to other sites open in your browser.
+- **Extension buttons**: click to open the extension's popup (e.g. uBlock's on/off switch) in a small
+  window centred over the app.
+- **📌 Pin**: keep the window on top (`Ctrl+Shift+P`). Handy for a small Snapchat or chat window.
+- **⋮ menu** (same as the tray menu): new/close tab, reload, pin, **Extensions** (open, options,
+  enable/disable), **Start with Windows**, **Create desktop shortcut**, edit settings, open app
+  folder, clear data & log out, quit.
+- **Sign-in popups** (Google, Microsoft, Apple, Facebook, GitHub, captchas) open as real popup
+  windows so "Sign in with Google" works.
+
+Turn the bar off with `"toolbar": false` or tabs with `"tabs": false` in the JSON.
+
+## Bulk create
+
+GUI → **Bulk create**, or `rustpake --bulk apps.txt`. One app per line:
+
+```
+# Name | URL | extension links (space separated)
+Telegram | https://web.telegram.org/a/
+Snapchat | https://web.snapchat.com | https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh
+WhatsApp | https://web.whatsapp.com
+https://chatgpt.com
+```
+
 ## Settings JSON — change anything without rebuilding
 
 Every app gets a `<Name>.json` next to its `.exe` (created by the packer, or on first launch).
@@ -77,9 +130,15 @@ Edit it (tray → **Edit settings…** or `Ctrl+,`), restart the app, done — n
   "zoom": 1.1,
   "always_on_top": false,
   "extensions": [
-    "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"
+    "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+    "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh"
   ],
-  "portable": false
+  "disabled_extensions": [],
+  "tabs": true,
+  "tab_urls": ["https://web.telegram.org/a/", "https://web.telegram.org/a/#@durov"],
+  "restore_tabs": true,
+  "toolbar": true,
+  "portable": true
 }
 ```
 
@@ -123,7 +182,7 @@ that rely on Chrome-only APIs or a toolbar popup may be limited. Problems are lo
 - ⬇️ Downloads go straight to your Downloads folder
 - 🏷️ Window title mirrors page title (unread counters like `(3) Telegram`)
 - 🎨 Inject custom CSS / JS, custom user agent, default zoom
-- ⌨️ Shortcuts: `F5`/`Ctrl+R` reload · `F11` fullscreen · `Ctrl+= / Ctrl+- / Ctrl+0` zoom · `Alt+←/→` back/forward · `Ctrl+Shift+I` DevTools (with `--devtools`)
+- ⌨️ Shortcuts: `F5`/`Ctrl+R` reload · `F11` fullscreen · `Ctrl+= / Ctrl+- / Ctrl+0` zoom · `Alt+←/→` back/forward · `Ctrl+T/W/Tab` tabs · `Ctrl+Shift+P` pin · `Ctrl+,` settings · `Ctrl+Shift+I` DevTools (with `--devtools`)
 - 🔔 Web notifications, clipboard, media autoplay
 - 🧩 Chrome extensions from Web Store links (e.g. uBlock Origin Lite)
 - 📝 Per-app JSON settings, editable without rebuild; exe + json fully shareable
@@ -140,7 +199,12 @@ rustpake                      # double-click → interactive mode
 |---|---|
 | `-n, --name <NAME>` | App name (default: from domain) |
 | `-i, --icon <FILE>` | `.png/.ico/.jpg/.webp` icon (default: site favicon) |
-| `-o, --out <DIR>` | Output folder |
+| `-o, --out <DIR>` | Root folder (default `C:\\mtrrust`); app goes in `<DIR>\\<Name>\\` |
+| `--bulk <FILE>` | Create many apps (`Name \| URL \| ext …` per line) |
+| `--shortcut` | Desktop shortcut |
+| `--tab <URL>` | Extra tab in the tab group (repeatable) |
+| `--no-tabs` / `--no-toolbar` | Single page / hide top bar |
+| `--not-portable` | Keep login in %LOCALAPPDATA% |
 | `-W/-H <PX>` | Window width/height (default 1200×800) |
 | `--min-width/--min-height` | Minimum size |
 | `--maximized` / `--fullscreen` / `--always-on-top` / `--no-resize` | Window behaviour |
@@ -154,7 +218,6 @@ rustpake                      # double-click → interactive mode
 | `--no-context-menu` | Disable right-click |
 | `--devtools` | Enable DevTools |
 | `-e, --extension <LINK>` | Chrome Web Store link/id or local path (repeatable) |
-| `--portable` | Keep login data next to the exe |
 
 ### Examples
 
