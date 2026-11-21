@@ -6,7 +6,7 @@ description = "Turn any URL into a tiny, fast Windows desktop app (Rust + WebVie
 license = "MIT"
 
 [dependencies]
-wry = "0.57"
+wry = { version = "0.57", features = ["devtools"] }
 tao = "0.37"
 tray-icon = "0.26"
 serde = { version = "1", features = ["derive"] }
