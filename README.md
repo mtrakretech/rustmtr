@@ -147,12 +147,10 @@ unless you want a fresh profile (the login folder is named after it).
 
 ### Share with another PC
 
-Copy **`Telegram.exe` + `Telegram.json`** (same folder) → double-click. Extensions listed in the
-JSON are downloaded automatically on first launch.
+Copy the whole app folder (`C:\mtrrust\Telegram\`) → double-click the exe on the other PC.
 
-- `"portable": false` (default): each PC has its own login (safe to share).
-- `"portable": true`: login data lives in `Telegram_data\` next to the exe — copy that folder too
-  and you're **already logged in** on the other PC. Treat that folder like a password.
+- `"portable": true` (default): login + extensions live in `data\` inside the app folder, so they travel with it.
+- `"portable": false`: login stays in `%LOCALAPPDATA%\rustpake\<Name>` and each PC logs in separately.
 
 ## Chrome extensions
 
