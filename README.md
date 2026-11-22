@@ -106,7 +106,9 @@ the other PC is already logged in, so treat that folder like a password. Leave i
 - **Tabs**: `＋`, `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, middle-click a tab to close. Open tabs come back next launch.
 - **Links**: right-click a link → *Open link in new tab / Open in browser / Copy link address*;
   middle-click or `Ctrl+click` opens a new tab. Links to other sites open in your browser.
-- **← → ⟳ 🌐**: back, forward, reload, address bar (`Ctrl+L`) to change the tab's link.
+- **← → ⟳ 🌐**: back, forward, reload, address bar (`Ctrl+L`) to change the tab's link. Real
+  addresses (`example.com`, `localhost:3000`, `192.168.1.1`) open in the app; anything else is a
+  Google search.
 - **＋ new tab** opens `new_tab_url` (default: the app's URL). Right-click ＋ to change it.
 - **Extension buttons**: click to open the extension's popup (e.g. uBlock's on/off switch) in a small
   window centred over the app. **Right-click** for Open · Options · Enabled ✓ · Web Store · folder ·
@@ -118,7 +120,8 @@ the other PC is already logged in, so treat that folder like a password. Leave i
 - **Sign-in popups** (Google, Microsoft, Apple, Facebook, GitHub, captchas) open as real popup
   windows so "Sign in with Google" works.
 
-Turn the bar off with `"toolbar": false` or tabs with `"tabs": false` in the JSON.
+Turn the bar off with `"toolbar": false` or tabs with `"tabs": false` in the JSON. The bar is
+Chrome-sized (40 px at 100% Windows scaling); make it bigger or smaller with `"toolbar_scale": 1.2`.
 
 ## Bulk create
 
@@ -152,6 +155,7 @@ Edit it (tray → **Edit settings…** or `Ctrl+,`), restart the app, done — n
   "tab_urls": ["https://web.telegram.org/a/", "https://web.telegram.org/a/#@durov"],
   "restore_tabs": true,
   "toolbar": true,
+  "toolbar_scale": 1.0,
   "portable": true
 }
 ```
@@ -230,6 +234,7 @@ rustpake                      # double-click → interactive mode
 | `--no-context-menu` | Disable right-click |
 | `--devtools` | Enable DevTools |
 | `-e, --extension <LINK>` | Chrome Web Store link/id or local path (repeatable) |
+| `--update <APP.exe>` | Rebuild an existing app with this version (keeps login + settings) |
 
 ### Examples
 

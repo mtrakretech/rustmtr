@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.6.0 — 2026-11-22
+- **Address bar**: only real addresses open as sites (scheme, a host with a letter TLD, `localhost`
+  or an IP, optional port); anything else is a Google search (`hosting.rmr-soft` no longer opens a
+  dead `https://hosting.rmr-soft`). Shows the current URL; `Esc` returns focus to the page.
+- **Sites you open stay in the app**: typed addresses, the new tab page, restored tabs and
+  "Open link in new tab" are no longer bounced to the default browser by `external_links`
+  (restored tabs on another site used to load as a blank page)
+- **Chrome-sized top bar**: 40 px, 13 px tab text, 16 px icons at 100% Windows scaling; scales only
+  with Windows DPI (not screen width). New `toolbar_scale` setting (default `1.0`).
+- Tabs fall back to the app icon when a site has no favicon (and to the host name without a title)
+- Extension button toggles its popup (click again to close); disabling closes it
+- Right-click ＋ only changes the new tab page (it also navigated the current tab)
+- Toolbar keyboard shortcuts work when the bar has focus (`Ctrl+T/W/L/Tab`, `F11`, zoom, …)
+- **Security**: web pages can only send page shortcuts to the app (previously any site could change
+  settings, remove extensions or ask the app to open local files)
+- Window state isn't saved while minimized / in the tray / fullscreen (it reopened oversized and
+  un-maximized); a window saved off-screen is centred again
+- `zoom` in the app JSON applies again (the remembered Ctrl +/- zoom used to override it forever)
+- A broken `inject_js` no longer disables the app's shortcuts and tab titles
+- GUI: desktop shortcut works (child processes had invalid handles), launch errors are shown,
+  `URL | extensions` bulk lines no longer become an app named after the URL, apps folder shown
+  without doubled backslashes, auto-zoom capped at 125% (`Ctrl` `+`/`-` still works)
+- CLI: `rustpake --update <app.exe>` rebuilds an app with this version (keeps login and settings)
+- Diagnostics: `datapp.log`; `RUSTPAKE_DEBUG_PORT=9222` exposes the WebViews over CDP for testing
+
 ## v0.5.2 — 2026-11-21
 - **GUI fits any screen**: opens at ~80% of the monitor, centred; everything scales with the window
   (bigger text on large / high-res screens); `Ctrl` `+` `−` `0` for your own zoom (remembered)
