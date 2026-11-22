@@ -12,7 +12,7 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsDir" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="rustpake">
-          <Component Id="MainExe" Guid="*">
+          <Component Id="MainExe" Guid="3b8f0e1c-7a42-4d6e-9f15-0c2b7d84a9e1">
             <File Id="rustpakeExe" Source="$(Exe)" Name="rustpake.exe" />
             <RegistryValue Root="HKCU" Key="Software\rustpake" Name="installed" Type="integer" Value="1" KeyPath="yes" />
             <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
@@ -23,7 +23,7 @@
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Component Id="StartMenuShortcut" Guid="*">
+      <Component Id="StartMenuShortcut" Guid="9d2c6a40-1e5b-4f73-8b0a-5e9c3f71d2b6">
         <Shortcut Id="StartMenu" Name="rustpake" Description="Turn any website into a desktop app"
                   Target="[INSTALLFOLDER]rustpake.exe" WorkingDirectory="INSTALLFOLDER" Icon="rustpake.ico" />
         <RegistryValue Root="HKCU" Key="Software\rustpake" Name="startmenu" Type="integer" Value="1" KeyPath="yes" />
@@ -31,7 +31,7 @@
     </StandardDirectory>
 
     <StandardDirectory Id="DesktopFolder">
-      <Component Id="DesktopShortcut" Guid="*">
+      <Component Id="DesktopShortcut" Guid="c7e41b9a-6f08-4a2d-b3c5-82a1d0f6e943">
         <Shortcut Id="Desktop" Name="rustpake" Description="Turn any website into a desktop app"
                   Target="[INSTALLFOLDER]rustpake.exe" WorkingDirectory="INSTALLFOLDER" Icon="rustpake.ico" />
         <RegistryValue Root="HKCU" Key="Software\rustpake" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
