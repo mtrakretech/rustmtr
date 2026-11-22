@@ -723,6 +723,29 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         wb = wb.with_window_icon(Icon::from_rgba(rgba.clone(), *w, *h).ok());
     }
     let window = wb.build(&event_loop)?;
+    // Saved position no longer on any screen (monitor unplugged, resolution changed) → centre it.
+    if state.width >= 200 && !state.maximized {
+        let (cx, cy) = (state.x + 60, state.y + 20);
+        let on_screen = window.available_monitors().any(|m| {
+            let (p, s) = (m.position(), m.size());
+            cx >= p.x && cy >= p.y && cx < p.x + s.width as i32 && cy < p.y + s.height as i32
+        });
+        if !on_screen {
+            if let Some(m) = window
+                .current_monitor()
+                .or_else(|| window.primary_monitor())
+            {
+                let (p, s, ws) = (m.position(), m.size(), window.outer_size());
+                let w = ws.width.min(s.width);
+                let h = ws.height.min(s.height);
+                window.set_inner_size(PhysicalSize::new(w, h));
+                window.set_outer_position(PhysicalPosition::new(
+                    p.x + (s.width as i32 - w as i32) / 2,
+                    p.y + (s.height as i32 - h as i32) / 2,
+                ));
+            }
+        }
+    }
     let ts = if cfg.toolbar_scale.is_finite() && cfg.toolbar_scale > 0.0 {
         cfg.toolbar_scale.clamp(0.75, 2.0)
     } else {
@@ -1721,14 +1744,21 @@ fn save_session(file: &Path, cfg: &AppConfig, tabs: &[Tab], active: usize) {
 }
 
 fn save_window(file: &Path, w: &Window, zoom: f64) {
-    let maximized = w.is_maximized();
     let mut s = std::fs::read(file)
         .ok()
         .and_then(|b| serde_json::from_slice::<WindowState>(&b).ok())
         .unwrap_or_default();
-    s.maximized = maximized;
     s.zoom = zoom;
-    if !maximized && !w.is_minimized() && w.fullscreen().is_none() {
+    // Minimized / hidden-in-tray / fullscreen windows report a misleading maximized flag and
+    // geometry — keep the last good values and only update the zoom.
+    let reliable = w.is_visible() && !w.is_minimized() && w.fullscreen().is_none();
+    let maximized = if reliable {
+        w.is_maximized()
+    } else {
+        s.maximized
+    };
+    s.maximized = maximized;
+    if reliable && !maximized {
         if let Ok(p) = w.outer_position() {
             if p.x > -10000 && p.y > -10000 {
                 s.x = p.x;
