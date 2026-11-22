@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.9.1 — 2026-11-22
+- New, clean address editor: one rounded field with a lock icon (green for https), placeholder, Enter hint, and small
+  icon buttons for "use as new-tab page" (home), Go (→) and Cancel (✕) — no orange button or checkbox any more
+
 ## v0.9.0 — 2026-11-22
 - **Multiple accounts in one app**: 👤+ button, ⋮ → "New tab with another account" or `Ctrl+Shift+N` opens a tab
   with its own separate login (own cookies / storage), even for the same site. Each account tab has a coloured

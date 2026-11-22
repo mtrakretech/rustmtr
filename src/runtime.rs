@@ -464,19 +464,22 @@ body.hover .bar{background:var(--bg);border:1px solid var(--hov);border-radius:1
   transition:opacity .16s ease,transform .2s cubic-bezier(.4,0,1,1)}
 body.hover.in .bar{opacity:1;transform:none;transition:opacity .18s ease,transform .26s cubic-bezier(.2,.9,.25,1.15)}
 body.hover .tab{height:28px}
-.ab{display:none;flex:1;gap:6px;align-items:center;min-width:0}.bar.editing .tabs{display:none}.bar.editing .ab{display:flex}
-.ab input#abin{flex:1;min-width:0;height:28px;border-radius:8px;border:1px solid var(--acc);background:var(--tab);color:var(--tx);padding:0 10px;font:inherit;outline:none}
-.ab label{display:flex;gap:4px;align-items:center;color:var(--mut);white-space:nowrap;cursor:pointer}
-.ab label input{accent-color:var(--acc)}
-.ab button{height:28px;border:0;border-radius:8px;padding:0 10px;background:var(--hov);color:var(--tx);font:inherit;cursor:pointer}
-.ab button[type=submit]{background:var(--acc);color:#111;font-weight:600}
+.ab{display:none;flex:1;align-items:center;min-width:0;height:30px;padding:0 3px 0 10px;gap:2px;border-radius:9px;
+  background:var(--tab);border:1px solid var(--hov);box-shadow:0 0 0 3px rgba(127,127,127,.12)}
+.bar.editing .tabs{display:none}.bar.editing .ab{display:flex}
+.ab .lk{flex:none;display:grid;place-items:center;color:var(--mut)}.ab .lk.sec{color:#3fb950}
+.ab input#abin{flex:1;min-width:0;height:100%;border:0;background:transparent;color:var(--tx);padding:0 6px;font:inherit;outline:none}
+.ab input#abin::selection{background:rgba(100,150,255,.35)}
+.ab .ib{flex:none;width:26px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--mut);cursor:pointer;padding:0}
+.ab .ib:hover{background:var(--hov);color:var(--tx)}
+.ab .ib.go{color:var(--tx)}
+.ab label.ib input{display:none}.ab label.ib:has(input:checked){background:var(--hov);color:var(--tx)}
+.ab .kb{flex:none;font-size:11px;color:var(--mut);border:1px solid var(--hov);border-radius:4px;padding:0 5px;margin-right:2px}
 </style></head><body><div class="bar">
 <div class="b" id="back" title="Back (Alt+←)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></div><div class="b" id="fwd" title="Forward (Alt+→)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div><div class="b" id="reload" title="Reload (F5)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></div>
 <div class="b" id="addr" title="Address / change link (Ctrl+L) — or click the current tab"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
 <div class="tabs" id="tabs"></div>
-<form class="ab" id="ab"><input id="abin" spellcheck="false" autocomplete="off">
-  <label title="Also open this page for new tabs (＋)"><input type="checkbox" id="abnt"> New tab page</label>
-  <button type="submit">Go</button><button type="button" id="abx">✕</button></form>
+<form class="ab" id="ab"><span class="lk" id="ablk"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><input id="abin" spellcheck="false" autocomplete="off" placeholder="Type a link or search"><span class="kb">Enter</span><label class="ib" title="Also use as the new-tab (＋) page"><input type="checkbox" id="abnt"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></label><button type="submit" class="ib go" title="Go (Enter)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button><button type="button" class="ib" id="abx" title="Cancel (Esc)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form>
 <div class="sep"></div>
 <div class="zm"><div class="b s" id="zout" title="Zoom out (Ctrl+-)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg></div><div class="zv" id="zval" title="Reset zoom (Ctrl+0)">100%</div><div class="b s" id="zin" title="Zoom in (Ctrl+=)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></div></div>
 <div class="sep"></div><div id="exts" style="display:flex;gap:2px"></div>
@@ -522,6 +525,7 @@ function edit(mode) {
   $('abin').value = mode === 'newtab' ? newTab : cur;
   $('abnt').checked = mode === 'newtab';
   document.querySelector('.bar').classList.add('editing');
+  $('ablk').classList.toggle('sec', /^https:/i.test($('abin').value));
   $('abin').focus(); $('abin').select();
 }
 function stopEdit() { const was = document.querySelector('.bar').classList.contains('editing'); document.querySelector('.bar').classList.remove('editing'); if (was) send('focustab'); }
