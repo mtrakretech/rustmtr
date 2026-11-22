@@ -120,7 +120,8 @@ the other PC is already logged in, so treat that folder like a password. Leave i
 - **Sign-in popups** (Google, Microsoft, Apple, Facebook, GitHub, captchas) open as real popup
   windows so "Sign in with Google" works.
 
-Turn the bar off with `"toolbar": false` or tabs with `"tabs": false` in the JSON. The bar is
+By default the controls float: move the mouse to the top edge of the window and they appear
+(`"toolbar_style": "hover"`); use `"toolbar_style": "bar"` for a fixed bar. Turn it off with `"toolbar": false` or tabs with `"tabs": false` in the JSON. The bar is
 Chrome-sized (40 px at 100% Windows scaling); make it bigger or smaller with `"toolbar_scale": 1.2`.
 
 ## Bulk create

@@ -58,6 +58,8 @@ pub struct AppConfig {
     pub restore_tabs: bool,
     /// Extra size factor for the top bar (1.0 = Chrome-like 40px; Windows DPI scaling is applied on top).
     pub toolbar_scale: f64,
+    /// "hover": floating controls that appear at the top edge (default), "bar": fixed top bar.
+    pub toolbar_style: String,
     /// PNG bytes of the window/tray icon (embedded only, never written to the JSON).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_png: Option<Vec<u8>>,
@@ -98,6 +100,7 @@ impl Default for AppConfig {
             tab_urls: vec![],
             restore_tabs: true,
             toolbar_scale: 1.0,
+            toolbar_style: "hover".into(),
             icon_png: None,
         }
     }

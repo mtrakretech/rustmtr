@@ -29,6 +29,44 @@ fn ui_scale() -> f64 {
     *UI_SCALE.get().unwrap_or(&1.0)
 }
 
+/// Floating toolbar that appears when the mouse reaches the top edge (`toolbar_style: "hover"`).
+static HOVER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn hover_mode() -> bool {
+    *HOVER.get().unwrap_or(&false)
+}
+
+/// Where the floating toolbar sits: centred near the top.
+fn pill_rect(w: f64) -> Rect {
+    let pw = (w - 16.0).min(980.0 * ui_scale()).max(200.0);
+    rect(((w - pw) / 2.0).max(0.0), 6.0, pw, bar_height())
+}
+
+/// Put a child WebView above its siblings (new tabs are created on top of the floating bar).
+fn raise(view: &WebView) {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        use wry::WebViewExtWindows;
+        let mut hwnd = windows::Win32::Foundation::HWND::default();
+        if view.controller().ParentWindow(&mut hwnd).is_ok() {
+            SetWindowPos(
+                hwnd.0 as _,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = view;
+}
+
 /// Toolbar height in logical pixels.
 fn bar_height() -> f64 {
     (40.0 * ui_scale()).round()
@@ -78,6 +116,8 @@ enum UserEvent {
     ExtsChanged,
     /// Startup registration of one extension folder finished.
     ExtLoaded(String, Result<crate::wv2::RtExt, String>),
+    /// Hide the floating toolbar if nothing re-showed it since (generation number).
+    HideBar(u64),
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -289,6 +329,7 @@ const TAB_CMDS: &[&str] = &[
     "closetab",
     "nexttab",
     "prevtab",
+    "hover",
 ];
 
 const PAGE_JS: &str = r#"
@@ -321,6 +362,10 @@ const PAGE_JS: &str = r#"
     if (s !== last) { last = s; send('info:' + s); }
   };
   setInterval(report, 1000);
+
+  // Mouse at the top edge -> show the floating toolbar.
+  let hv = 0;
+  window.addEventListener('mousemove', (e) => { if (e.clientY < 8 && !e.buttons && Date.now() - hv > 400) { hv = Date.now(); send('hover'); } }, true);
   window.addEventListener('load', report);
 
   // Middle-click / Ctrl+click on a link → new tab.
@@ -384,6 +429,10 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 .b.off img{filter:grayscale(1);opacity:.4}
 .sep{width:1px;height:18px;background:var(--hov);margin:0 2px}
 .tabs .b{flex:none}
+.zm{display:flex;align-items:center;gap:1px}.b.s{width:22px;font-size:15px}
+.zv{min-width:40px;text-align:center;color:var(--mut);font-size:12px;cursor:default;border-radius:6px;padding:3px 0}.zv:hover{background:var(--hov);color:var(--tx)}
+body.hover .bar{border:1px solid var(--hov);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+body.hover .tab{height:28px}
 .ab{display:none;flex:1;gap:6px;align-items:center;min-width:0}.bar.editing .tabs{display:none}.bar.editing .ab{display:flex}
 .ab input#abin{flex:1;min-width:0;height:28px;border-radius:8px;border:1px solid var(--acc);background:var(--tab);color:var(--tx);padding:0 10px;font:inherit;outline:none}
 .ab label{display:flex;gap:4px;align-items:center;color:var(--mut);white-space:nowrap;cursor:pointer}
@@ -397,14 +446,24 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 <form class="ab" id="ab"><input id="abin" spellcheck="false" autocomplete="off">
   <label title="Also open this page for new tabs (＋)"><input type="checkbox" id="abnt"> New tab page</label>
   <button type="submit">Go</button><button type="button" id="abx">✕</button></form>
+<div class="sep"></div>
+<div class="zm"><div class="b s" id="zout" title="Zoom out (Ctrl+-)">−</div><div class="zv" id="zval" title="Reset zoom (Ctrl+0)">100%</div><div class="b s" id="zin" title="Zoom in (Ctrl+=)">+</div></div>
 <div class="sep"></div><div id="exts" style="display:flex;gap:2px"></div>
 <div class="b" id="pin" title="Pin on top (Ctrl+Shift+P)">📌</div>
+<div class="b" id="fs" title="Fullscreen (F11)">⛶</div>
+<div class="b" id="copy" title="Copy page link">⧉</div>
+<div class="b" id="open" title="Open page in your browser">↗</div>
 <div class="b" id="menu" title="Menu">⋮</div></div>
 <script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
 const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const host = u => { try { return new URL(u).hostname; } catch { return ''; } };
-let newTab = '', cur = '', appIcon = '';
+let newTab = '', cur = '', appIcon = '', hoverMode = false;
+function setZoom(z) { $('zval').textContent = Math.round(z * 100) + '%'; }
+function setHover(h) { hoverMode = h; document.body.classList.toggle('hover', h); }
+const editing = () => document.querySelector('.bar').classList.contains('editing');
+document.documentElement.addEventListener('mouseleave', () => { if (hoverMode && !editing()) send('unhover'); });
+document.documentElement.addEventListener('mouseenter', () => { if (hoverMode) send('hover'); });
 function setAppIcon(u) { appIcon = u || ''; }
 // Address-bar text → URL. Only treat it as a URL if it has a scheme, or a host with a real
 // TLD (letters, 2+), or is localhost / an IPv4 address (optional port). Otherwise search.
@@ -486,6 +545,12 @@ document.addEventListener('mousedown', e => {
   if (e.target.closest('#addr')) { e.preventDefault(); edit('url'); return; }
   if (e.target.closest('#add')) { if (e.button === 0) send('newtab:'); return; }
   else if (e.target.closest('#pin')) send('pin');
+  else if (e.target.closest('#zin')) send('zoom_in');
+  else if (e.target.closest('#zout')) send('zoom_out');
+  else if (e.target.closest('#zval')) send('zoom_reset');
+  else if (e.target.closest('#fs')) send('fullscreen');
+  else if (e.target.closest('#copy')) { navigator.clipboard.writeText(cur).then(() => { const c = $('copy'); c.textContent = '✓'; setTimeout(() => c.textContent = '⧉', 1200); }).catch(() => {}); }
+  else if (e.target.closest('#open')) { if (/^https?:/.test(cur)) send('external:' + cur); }
   else if (e.target.closest('#back')) send('back');
   else if (e.target.closest('#fwd')) send('forward');
   else if (e.target.closest('#reload')) send('reload');
@@ -747,8 +812,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 std::thread::spawn(move || {
                     for mut s in listener.incoming().flatten() {
                         let mut buf = [0u8; 8];
-                        if s.read(&mut buf).is_ok() && buf.starts_with(b"show") {
-                            let _ = p.send_event(UserEvent::Show);
+                        if s.read(&mut buf).is_ok() {
+                            if buf.starts_with(b"show") {
+                                let _ = p.send_event(UserEvent::Show);
+                            } else if buf.starts_with(b"quit") {
+                                // rustpake manager asks us to exit (before update / delete).
+                                let _ = p.send_event(UserEvent::Ipc {
+                                    tab: None,
+                                    msg: "quit".into(),
+                                });
+                            }
                         }
                     }
                 });
@@ -813,6 +886,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         1.0
     };
     let _ = UI_SCALE.set(ts);
+    let _ = HOVER.set(cfg.toolbar && cfg.toolbar_style.trim().eq_ignore_ascii_case("hover"));
     let mut fullscreen = cfg.fullscreen;
     if fullscreen {
         window.set_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -846,7 +920,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         allow_host(&internal, u);
     }
     let toolbar = cfg.toolbar;
-    let bar_h = move |fs: bool| if toolbar && !fs { bar_height() } else { 0.0 };
+    let bar_h = move |fs: bool| {
+        if toolbar && !fs && !hover_mode() {
+            bar_height()
+        } else {
+            0.0
+        }
+    };
 
     let mut next_id: u32 = 1;
     let mut tabs: Vec<Tab> = vec![];
@@ -887,12 +967,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 &mut web,
                 &window,
                 &c,
-                rect(0.0, 0.0, w, bar_height()),
+                if hover_mode() {
+                    pill_rect(w)
+                } else {
+                    rect(0.0, 0.0, w, bar_height())
+                },
             )?)
         } else {
             None
         };
-        if fullscreen {
+        if fullscreen || hover_mode() {
             if let Some(b) = &bar {
                 let _ = b.set_visible(false);
             }
@@ -1027,6 +1111,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut load_errors: Vec<String> = ext_errors.clone();
     let mut manage: Option<(Window, WebView)> = None;
     let mut manage_status = String::new();
+    let mut bar_gen: u64 = 0;
     // Fallback icon for tabs whose page has no (loadable) favicon.
     let app_icon = cfg
         .icon_png
@@ -1136,9 +1221,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             BAR_LAST.lock().unwrap_or_else(|e| e.into_inner()).clear();
                             if let Some(b) = &bar {
                                 let _ = b.evaluate_script(&format!(
-                                    "setAppIcon({});setNewTab({})",
+                                    "setAppIcon({});setNewTab({});setZoom({zoom});setHover({})",
                                     serde_json::to_string(&app_icon).unwrap_or_default(),
-                                    serde_json::to_string(&new_tab_url).unwrap_or_default()
+                                    serde_json::to_string(&new_tab_url).unwrap_or_default(),
+                                    hover_mode()
                                 ));
                             }
                             render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
@@ -1228,6 +1314,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             "external" => open_external(arg),
                         "address" => {
                             if let Some(b) = &bar {
+                                if hover_mode() {
+                                    bar_gen += 1;
+                                    let _ = b.set_visible(true);
+                                    raise(b);
+                                }
                                 let _ = b.focus();
                                 let _ = b.evaluate_script("edit('url')");
                             }
@@ -1257,6 +1348,23 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(t) = tabs.get(active) {
                                 let _ = t.view.reload();
                             }
+                        }
+                        "hover" if hover_mode() => {
+                            bar_gen += 1;
+                            if let Some(b) = &bar {
+                                let (w, _) = win_size(&window);
+                                let _ = b.set_bounds(pill_rect(w));
+                                let _ = b.set_visible(true);
+                                raise(b);
+                            }
+                        }
+                        "unhover" if hover_mode() => {
+                            bar_gen += 1;
+                            let (p, g) = (proxy.clone(), bar_gen);
+                            std::thread::spawn(move || {
+                                std::thread::sleep(std::time::Duration::from_millis(600));
+                                let _ = p.send_event(UserEvent::HideBar(g));
+                            });
                         }
                         "focustab" => {
                             if let Some(t) = tabs.get(active) {
@@ -1288,6 +1396,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             render_manage(&manage, &exts, &manage_status);
                         }
                             "pin" => todo.push(Action::Pin),
+                            "quit" if tab.is_none() => todo.push(Action::Quit),
                             "settings" => todo.push(Action::Settings),
                             "menu" => {
                                 #[cfg(windows)]
@@ -1298,7 +1407,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     unsafe {
                                         menu.show_context_menu_for_hwnd(
                                             window.hwnd() as _,
-                                            Some(LogicalPosition::new(w - 240.0, bar_height()).into()),
+                                            Some(LogicalPosition::new(w - 240.0, bar_height() + if hover_mode() { 8.0 } else { 0.0 }).into()),
                                         );
                                     }
                                 }
@@ -1320,6 +1429,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 };
                                 for t in &tabs {
                                     let _ = t.view.zoom(zoom);
+                                }
+                                if let Some(b) = &bar {
+                                    let _ = b.evaluate_script(&format!("setZoom({zoom})"));
                                 }
                                 save_window(&state_file, &window, zoom);
                             }
@@ -1373,6 +1485,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     pending_loads = pending_loads.saturating_sub(1);
                     if pending_loads == 0 {
                         let _ = proxy.send_event(UserEvent::ExtsChanged);
+                    }
+                }
+                UserEvent::HideBar(g) => {
+                    if g == bar_gen {
+                        if let Some(b) = &bar {
+                            let _ = b.set_visible(false);
+                        }
                     }
                 }
                 UserEvent::ExtsChanged => {
@@ -1759,8 +1878,12 @@ send('m_ready');
 fn layout(window: &Window, tabs: &[Tab], bar: &Option<WebView>, top: f64) {
     let (w, h) = win_size(window);
     if let Some(b) = bar {
-        let _ = b.set_visible(top > 0.0);
-        let _ = b.set_bounds(rect(0.0, 0.0, w, bar_height()));
+        if hover_mode() {
+            let _ = b.set_bounds(pill_rect(w));
+        } else {
+            let _ = b.set_visible(top > 0.0);
+            let _ = b.set_bounds(rect(0.0, 0.0, w, bar_height()));
+        }
     }
     for t in tabs {
         let _ = t.view.set_bounds(rect(0.0, top, w, h - top));

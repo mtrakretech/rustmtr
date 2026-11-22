@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.0 — 2026-11-22
+- **Floating toolbar** (new default, `"toolbar_style": "hover"`): move the mouse to the top edge and a
+  compact control pill appears — ← → ⟳ address, tabs, zoom − % +, extensions, 📌 pin, ⛶ fullscreen,
+  ⧉ copy link, ↗ open in browser, ⋮ menu. It hides when the mouse leaves; the page uses the whole
+  window. `"toolbar_style": "bar"` keeps the classic fixed bar.
+- **Launch from the manager works** again (it failed with "The request is not supported (os error 50)")
+- **Update / Delete a running app**: the manager now closes the app first instead of failing
+  with "file is being used by another process"
+- **New manager UI**: clearer pages with numbered steps, labelled buttons (Launch, Update, Settings,
+  Folder, Shortcut, Delete), running/stopped state, feedback for every action, sizes that adapt to any
+  window (sidebar collapses on narrow windows), `Ctrl` `+`/`-`/`0` UI size
+- **Browse… button** for the apps folder (Windows folder picker)
+- rustpake.exe has its own icon (also the default icon for apps whose site has no favicon)
+
 ## v0.6.0 — 2026-11-22
 - **Address bar**: only real addresses open as sites (scheme, a host with a letter TLD, `localhost`
   or an IP, optional port); anything else is a Google search (`hosting.rmr-soft` no longer opens a

@@ -35,7 +35,7 @@ C:\mtrrust\
   `data_dir()` (portable → `exe_dir\data`), `ext_dir()` (shared → `<root>\_extensions`).
 - `pack.rs` — CLI, `build()`, `app_program()` (editpe), `update_app()`, `delete_app()`, bulk, favicon fetch,
   desktop shortcut (PowerShell WScript.Shell).
-- `gui.rs` — rustpake manager window: My apps / New app / Bulk / Extensions. HTML in `PAGE`.
+- `gui.rs` — rustpake manager window: My apps / New app / Bulk / Extensions. HTML in `src/gui_page.html` (include_str!, check with node --check).
   IPC: JSON `{cmd: ...}` → `enum Msg` (serde tag `cmd`, snake_case). Slow work runs in threads; results come back via `evaluate_script`.
   `RUSTPAKE_PAGE=new|bulk|exts` env var opens a page directly (for screenshots).
 - `runtime.rs` — app window: tao window + child WebViews (one per tab) + toolbar WebView (`BAR_HTML`),

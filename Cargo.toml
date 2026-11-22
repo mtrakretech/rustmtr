@@ -1,6 +1,6 @@
 [package]
 name = "rustpake"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Turn any URL into a tiny, fast Windows desktop app (Rust + WebView2)"
 license = "MIT"
@@ -19,7 +19,7 @@ zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 sha2 = "0.11.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 webview2-com = "0.39"
 windows = "0.62"
 windows-core = "0.62"

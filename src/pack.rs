@@ -122,6 +122,12 @@ pub fn cli() -> Result<(), String> {
                 );
                 return Ok(());
             }
+            "--brand" => {
+                let out = PathBuf::from(val(&a)?);
+                brand_self(&out)?;
+                println!("✔ {}", out.display());
+                return Ok(());
+            }
             "--update" => {
                 // Rebuild an existing app exe with this version (keeps JSON, login, extensions).
                 let exe = PathBuf::from(val(&a)?);
@@ -219,7 +225,7 @@ pub fn build(
     }
 
     cfg.built_with = env!("CARGO_PKG_VERSION").to_string();
-    let mut program = app_program(img.as_ref())?;
+    let mut program = app_program(img.as_ref(), true)?;
     program.extend(encode_payload(&cfg));
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let file_stem: String = cfg
@@ -358,8 +364,68 @@ pub fn create_shortcut(exe: &std::path::Path, name: &str) {
     let _ = (exe, name);
 }
 
+/// rustpake's own icon, drawn in code: orange rounded square with a white lightning bolt.
+pub fn brand_icon() -> image::DynamicImage {
+    let n = 256u32;
+    let mut img = image::RgbaImage::new(n, n);
+    let r = 56.0f32;
+    // bolt polygon (in 0..256 space)
+    let bolt = [
+        (150.0, 28.0),
+        (66.0, 142.0),
+        (122.0, 142.0),
+        (100.0, 228.0),
+        (190.0, 106.0),
+        (134.0, 106.0),
+    ];
+    let inside = |x: f32, y: f32| {
+        let mut c = false;
+        let mut j = bolt.len() - 1;
+        for i in 0..bolt.len() {
+            let (xi, yi) = bolt[i];
+            let (xj, yj) = bolt[j];
+            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+                c = !c;
+            }
+            j = i;
+        }
+        c
+    };
+    for y in 0..n {
+        for x in 0..n {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            // rounded-square mask with soft edge
+            let dx = (fx - n as f32 / 2.0).abs() - (n as f32 / 2.0 - r);
+            let dy = (fy - n as f32 / 2.0).abs() - (n as f32 / 2.0 - r);
+            let d = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() - r + dx.max(dy).min(0.0);
+            let a = (0.5 - d).clamp(0.0, 1.0);
+            if a <= 0.0 {
+                continue;
+            }
+            let t = (fx + fy) / (2.0 * n as f32);
+            let (cr, cg, cb) = if inside(fx, fy) {
+                (255.0, 250.0, 240.0)
+            } else {
+                (246.0 - 46.0 * t, 160.0 - 96.0 * t, 77.0 - 51.0 * t)
+            };
+            img.put_pixel(
+                x,
+                y,
+                image::Rgba([cr as u8, cg as u8, cb as u8, (a * 255.0) as u8]),
+            );
+        }
+    }
+    image::DynamicImage::ImageRgba8(img)
+}
+
+/// Write a copy of this exe with rustpake's icon embedded (`rustpake --brand out.exe`, used by CI).
+pub fn brand_self(out: &std::path::Path) -> Result<(), String> {
+    let program = app_program(Some(&brand_icon()), false)?;
+    std::fs::write(out, program).map_err(|e| e.to_string())
+}
+
 /// This rustpake's own program bytes with the app icon set and the GUI subsystem.
-fn app_program(img: Option<&image::DynamicImage>) -> Result<Vec<u8>, String> {
+fn app_program(img: Option<&image::DynamicImage>, gui: bool) -> Result<Vec<u8>, String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let bytes = std::fs::read(&me).map_err(|e| e.to_string())?;
     let (program, _) = split_payload(&bytes);
@@ -373,7 +439,9 @@ fn app_program(img: Option<&image::DynamicImage>) -> Result<Vec<u8>, String> {
                 }
             }
             // IMAGE_SUBSYSTEM_WINDOWS_GUI = 2 → no console window for the packed app.
-            pe.set_subsystem(2);
+            if gui {
+                pe.set_subsystem(2);
+            }
             let mut buf = Vec::new();
             if pe.write_writer(&mut buf).is_ok() {
                 program = buf;
@@ -397,7 +465,7 @@ pub fn update_app(exe: &std::path::Path) -> Result<(), String> {
         .icon_png
         .as_deref()
         .and_then(|b| image::load_from_memory(b).ok());
-    let mut program = app_program(img.as_ref())?;
+    let mut program = app_program(img.as_ref(), true)?;
     program.extend(encode_payload(&cfg));
     // Write next to it then swap, so a failure never leaves a broken exe.
     let tmp = exe.with_extension("exe.new");
