@@ -294,13 +294,9 @@ pub fn build(
 }
 
 /// Default root for apps (works on any PC, whatever its drive letters):
-/// 1. `C:\mtrrust` if it already exists (earlier versions), 2. the folder rustpake.exe runs from
-/// if it already holds apps (portable use), 3. `<user folder>\rustpake`.
+/// 1. the folder rustpake.exe runs from, if it is portable (`rustpake.portable`) or already holds apps,
+/// 2. `C:\mtrrust` if it exists (earlier versions), 3. `<user folder>\rustpake`.
 pub fn default_root() -> PathBuf {
-    let legacy = PathBuf::from(r"C:\mtrrust");
-    if cfg!(windows) && legacy.is_dir() {
-        return legacy;
-    }
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|p| p.to_path_buf()))
@@ -320,6 +316,10 @@ pub fn default_root() -> PathBuf {
         if has_apps {
             return dir;
         }
+    }
+    let legacy = PathBuf::from(r"C:\mtrrust");
+    if cfg!(windows) && legacy.is_dir() {
+        return legacy;
     }
     dirs::home_dir()
         .or_else(dirs::document_dir)

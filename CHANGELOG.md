@@ -1,9 +1,13 @@
 # Changelog
 
+## v1.0.1 — 2026-11-22
+- Portable zip always keeps apps next to `rustpake.exe`, even on a PC that already has `C:\mtrrust`
+
 ## v1.0.0 — 2026-11-22
 - **Downloads for sharing**: `rustpake-setup.msi` (per-user install, Start menu + desktop shortcut, no admin),
   `rustpake-portable.zip` (apps live next to the exe) and the plain `rustpake.exe`
-- **Smart default apps folder**: `C:\mtrrust` if it exists, the portable folder, else `<user folder>ustpake` —
+- **Smart default apps folder**: `C:\mtrrust` if it exists, the portable folder, else `<user folder>
+ustpake` —
   works on PCs without a C: data drive; the manager remembers the folder you pick
 - PIN lock screen: the 👁 button now shows / hides the PIN (Edge's own reveal icon is hidden)
 - ⧉ Copy link works (native clipboard) and shows "Link copied"
