@@ -55,6 +55,23 @@ button.busy{pointer-events:none;opacity:.7}
 .appc .url{color:var(--mut);font-size:.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .state{font-size:.72rem;padding:.1rem .55rem;border-radius:1rem;border:1px solid var(--line);color:var(--mut);flex:none}
 .state.run{color:var(--ok);border-color:#24502f;background:#0f2216}
+.use{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem;margin:.1rem 0 .2rem}
+.use .m{background:var(--field);border:1px solid var(--line);border-radius:.6rem;padding:.35rem .55rem;min-width:0}
+.use .m small{display:block;font-size:.66rem;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.use .m b{font-size:.86rem;font-weight:600;white-space:nowrap}.use .m b.off{color:var(--mut);font-weight:400}
+.use .bar{height:3px;border-radius:2px;background:var(--line);margin-top:.25rem;overflow:hidden}.use .bar i{display:block;height:100%;background:var(--acc);transition:width .4s}
+/* confirm dialog */
+#dlg{position:fixed;inset:0;z-index:50;display:none;place-items:center;background:rgba(5,7,10,.55);backdrop-filter:blur(3px)}
+#dlg.show{display:grid;animation:fd .15s ease}
+#dlg .box{width:min(26rem,calc(100vw - 2rem));background:var(--card);border:1px solid var(--line);border-radius:1rem;padding:1.3rem 1.3rem 1.1rem;box-shadow:0 1.5rem 4rem rgba(0,0,0,.5);animation:pop .18s cubic-bezier(.2,.9,.3,1.2)}
+#dlg .hd{display:flex;gap:.8rem;align-items:flex-start}
+#dlg .ico{flex:none;width:2.6rem;height:2.6rem;border-radius:.8rem;display:grid;place-items:center;font-size:1.25rem;background:var(--field)}
+#dlg .ico.danger{background:rgba(255,95,86,.13);color:var(--err)}
+#dlg h3{margin:.1rem 0 .3rem;font-size:1.02rem}#dlg p{margin:0;color:var(--mut);font-size:.86rem;line-height:1.45}
+#dlg .ft{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1.2rem}
+#dlg .ft button{min-width:6rem}
+#dlg button.ok.danger{background:var(--err);border-color:var(--err);color:#fff}
+@keyframes fd{from{opacity:0}}@keyframes pop{from{transform:scale(.94);opacity:0}}
 .tags{display:flex;flex-wrap:wrap;gap:.3rem}.tag{font-size:.72rem;padding:.1rem .55rem;border-radius:1rem;background:var(--field);border:1px solid var(--line);color:var(--mut)}
 .tag.upd{color:var(--warn);border-color:#5a4a1d}
 .acts{display:flex;gap:.4rem;flex-wrap:wrap}.acts button{padding:.4rem .7rem;font-size:.82rem}
@@ -212,6 +229,9 @@ https://chatgpt.com"></textarea></div>
 </main></div>
 <div id="toast"></div>
 
+<div id="dlg" role="dialog" aria-modal="true"><div class="box"><div class="hd"><div class="ico" id="dico">?</div>
+  <div><h3 id="dtt"></h3><p id="dtx"></p></div></div>
+  <div class="ft"><button id="dno">Cancel</button><button class="primary ok" id="dok">OK</button></div></div></div>
 <script>
 const $ = id => document.getElementById(id);
 const send = o => window.ipc.postMessage(JSON.stringify(o));
@@ -239,16 +259,51 @@ $('out').onchange = () => setRoot($('out').value.trim());
 $('out2').onchange = () => setRoot($('out2').value.trim());
 $('out2').value = root();
 
+// ---------- confirm dialog (replaces the plain browser confirm) ----------
+let dlgDone = null;
+function ask({ title, text, ok = 'OK', danger = false, icon = danger ? '⚠' : '?' }) {
+  $('dtt').textContent = title; $('dtx').textContent = text || ''; $('dok').textContent = ok;
+  $('dico').textContent = icon; $('dico').className = 'ico' + (danger ? ' danger' : '');
+  $('dok').className = 'primary ok' + (danger ? ' danger' : '');
+  $('dlg').classList.add('show'); setTimeout(() => (danger ? $('dno') : $('dok')).focus(), 30);
+  return new Promise(res => { dlgDone = v => { $('dlg').classList.remove('show'); dlgDone = null; res(v); }; });
+}
+$('dok').onclick = () => dlgDone && dlgDone(true);
+$('dno').onclick = () => dlgDone && dlgDone(false);
+$('dlg').addEventListener('mousedown', e => { if (e.target.id === 'dlg' && dlgDone) dlgDone(false); });
+document.addEventListener('keydown', e => { if (!dlgDone) return; if (e.key === 'Escape') { e.preventDefault(); dlgDone(false); } }, true);
+
 // ---------- my apps ----------
 function refreshApps() { send({cmd:'apps', root: root()}); }
 let lastApps = '';
 function onApps(list) {
   document.querySelectorAll('button.busy').forEach(b => b.classList.remove('busy'));
   const sig = JSON.stringify(list); if (sig === lastApps) return; lastApps = sig;
-  apps = list; $('napps').textContent = list.length; renderApps();
+  apps = list; $('napps').textContent = list.length; renderApps(); pollUsage();
   const n = list.filter(a => a.outdated).length;
   $('updall').textContent = n ? `⬆ Update all (${n})` : '⬆ All up to date'; $('updall').disabled = !n;
 }
+const fmtMB = mb => mb >= 1024 ? (mb / 1024).toFixed(2) + ' GB' : mb.toFixed(mb < 10 ? 1 : 0) + ' MB';
+let usage = {}, usageBusy = false;
+function useHtml(a) {
+  const u = a.running ? usage[a.exe] : null, dash = '<b class="off">—</b>';
+  const m = (label, val, pct, tip) => `<div class="m" title="${tip}"><small>${label}</small>${val}${pct !== null ? `<div class="bar"><i style="width:${Math.min(100, pct)}%"></i></div>` : ''}</div>`;
+  return m('RAM', u ? `<b>${fmtMB(u.ram)}</b>` : dash, u ? u.ram / 40.96 : null, 'Memory of the app + its WebView2 processes' + (u ? ` (${u.procs} processes)` : ''))
+    + m('GPU', u ? `<b>${u.gpu.toFixed(0)}%</b>` : dash, u ? u.gpu : null, 'GPU use' + (u ? ` · video memory ${fmtMB(u.vram)}` : ''))
+    + m('Disk', `<b>${fmtMB(a.size_mb)}</b>`, null, `App folder · data (login, cache) ${fmtMB(a.data_mb)}`)
+    + m('Extensions', `<b>${fmtMB(a.ext_mb)}</b>`, null, `${a.extensions.length} extension(s): files + their stored data`);
+}
+function onUsage(list) {
+  usageBusy = false;
+  (Array.isArray(list) ? list : [list]).forEach(u => { if (u && u.exe) usage[u.exe] = u; });
+  apps.forEach(a => { const el = [...document.querySelectorAll('[data-use]')].find(x => x.dataset.use === a.exe); if (el) el.innerHTML = useHtml(a); });
+}
+function pollUsage() {
+  if (usageBusy || !$('p-apps').classList.contains('on')) return;
+  const paths = apps.filter(a => a.running).map(a => a.exe); if (!paths.length) return;
+  usageBusy = true; send({ cmd: 'usage', paths }); setTimeout(() => usageBusy = false, 15000);
+}
+setInterval(pollUsage, 3000);
 function renderApps() {
   const q = $('q').value.toLowerCase();
   const list = apps.filter(a => !q || a.name.toLowerCase().includes(q) || a.url.toLowerCase().includes(q));
@@ -260,10 +315,11 @@ function renderApps() {
       ${a.outdated ? `<span class="tag upd" title="Built with ${esc(a.built_with)} — click Update">update available (v${esc(a.built_with)})</span>` : `<span class="tag">v${esc(a.built_with)}</span>`}
       ${a.extensions.length ? `<span class="tag">🧩 ${a.extensions.length} extension${a.extensions.length>1?'s':''}</span>` : ''}
       ${a.tabs ? '<span class="tag">tabs</span>' : ''}${a.tray ? '<span class="tag">tray</span>' : ''}
-      <span class="tag">${a.size_mb.toFixed(1)} MB</span>
     </div>
+    <div class="use" data-use="${esc(a.exe)}">${useHtml(a)}</div>
     <div class="acts">
       <button class="primary" data-a="launch" data-i="${i}" title="${a.running?'Bring the window to front':'Start the app'}">▶ ${a.running ? 'Show' : 'Launch'}</button>
+      ${a.running ? `<button data-a="stop" data-i="${i}" title="Close the app normally">⏹ Close</button><button class="danger" data-a="kill" data-i="${i}" title="End the app and all its processes now">✖ Force stop</button>` : ''}
       ${a.outdated ? `<button data-a="update" data-i="${i}" title="Rebuild with v{{VERSION}} — keeps login & settings (quit the app first)">⬆ Update</button>` : ''}
       <button data-a="settings" data-i="${i}" title="Edit the settings json in Notepad">⚙ Settings</button>
       <button data-a="reveal" data-i="${i}" title="Open the app folder in Explorer">📁 Folder</button>
@@ -276,12 +332,14 @@ function renderApps() {
 $('q').oninput = renderApps;
 $('refresh').onclick = () => { lastApps = ''; toast('Refreshing…'); refreshApps(); };
 $('updall').onclick = () => { $('updall').classList.add('busy'); toast('Updating all outdated apps…'); send({cmd:'update_all', root: root()}); };
-$('apps').addEventListener('click', e => {
+$('apps').addEventListener('click', async e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
   const a = apps[b.dataset.i], act = b.dataset.a;
   if (!a) return;
-  if (act === 'delete' && !confirm(`Delete "${a.name}"?\n\nThis removes its folder, settings and login data.`)) return;
-  const msg = {launch: (a.running ? 'Showing ' : 'Launching ') + a.name + '…', update: 'Updating ' + a.name + '…', settings: 'Opening ' + a.name + '.json in Notepad…',
+  if (act === 'delete' && !await ask({ title: `Delete “${a.name}”?`, text: 'Its folder, settings and login data are removed for good.' + (a.running ? ' The app will be closed first.' : ''), ok: 'Delete', danger: true, icon: '🗑' })) return;
+  if (act === 'kill' && !await ask({ title: `Force stop “${a.name}”?`, text: 'Ends the app and all its processes right away. Unsaved work in its pages may be lost.', ok: 'Force stop', danger: true })) return;
+  if (act === 'update' && a.running && !await ask({ title: `Update “${a.name}”?`, text: 'The app is running — it will be closed, updated, and keeps its login and settings.', ok: 'Close & update', icon: '⬆' })) return;
+  const msg = {stop: 'Closing ' + a.name + '…', kill: 'Force stopping ' + a.name + '…', launch: (a.running ? 'Showing ' : 'Launching ') + a.name + '…', update: 'Updating ' + a.name + '…', settings: 'Opening ' + a.name + '.json in Notepad…',
                reveal: 'Opening folder…', shortcut: 'Creating desktop shortcut…', delete: 'Deleting ' + a.name + '…'}[act];
   toast(msg); b.classList.add('busy'); setTimeout(() => b.classList.remove('busy'), 2500);
   send({cmd: act, path: a.exe});
@@ -374,7 +432,7 @@ $('extlib').addEventListener('click', e => {
   if (t) { const a = extstate.apps[t.dataset.app], on = !t.classList.contains('on'); t.classList.toggle('on', on);
     const u = extstate.used[t.dataset.app]; on ? u.push(t.dataset.ext) : u.splice(u.indexOf(t.dataset.ext), 1);
     send({cmd:'ext_toggle', path: a.exe, id: t.dataset.ext, on}); return; }
-  const r = e.target.closest('[data-rm]'); if (r) { if (confirm('Remove this extension from the library and from every app?')) { toast('Removing…'); send({cmd:'ext_remove', root: root(), id: r.dataset.rm}); } return; }
+  const r = e.target.closest('[data-rm]'); if (r) { ask({ title: 'Remove this extension?', text: 'It is removed from the library and from every app that uses it.', ok: 'Remove', danger: true, icon: '🧩' }).then(y => { if (y) { toast('Removing…'); send({cmd:'ext_remove', root: root(), id: r.dataset.rm}); } }); return; }
   const s = e.target.closest('[data-store]'); if (s) { toast('Opening the Web Store in your browser…'); send({cmd:'open_url', url: s.dataset.store}); }
 });
 $('eadd').onclick = () => { const v = $('elink').value.trim(); if (!v) { $('elink').focus(); return toast('✖ Paste a Web Store link or id first'); } toast('⏳ Downloading…'); send({cmd:'ext_add', root: root(), link: v}); $('elink').value = ''; };

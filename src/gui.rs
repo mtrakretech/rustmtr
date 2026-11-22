@@ -23,6 +23,9 @@ enum Msg {
     Update { path: String },
     UpdateAll { root: String },
     Delete { path: String },
+    Stop { path: String },
+    Kill { path: String },
+    Usage { paths: Vec<String> },
     Settings { path: String },
     Shortcut { path: String },
     Exts { root: String },
@@ -52,6 +55,96 @@ struct AppInfo {
     tray: bool,
     portable: bool,
     size_mb: f64,
+    data_mb: f64,
+    ext_mb: f64,
+}
+
+/// One PowerShell pass: for every app exe, its process tree (app + WebView2 processes):
+/// RAM (private working set), CPU-ish not included, GPU % and dedicated GPU memory.
+const USAGE_PS: &str = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$exes = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$procs = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,ExecutablePath,WorkingSetSize
+$kids = @{}; foreach ($p in $procs) { $k = [int]$p.ParentProcessId; if (-not $kids[$k]) { $kids[$k] = @() }; $kids[$k] += $p }
+$perf = @{}; foreach ($w in (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Property IDProcess,WorkingSetPrivate)) { $perf[[int]$w.IDProcess] = [double]$w.WorkingSetPrivate }
+$s = (Get-Counter -Counter '\GPU Engine(*)\Utilization Percentage','\GPU Process Memory(*)\Dedicated Usage' -ErrorAction SilentlyContinue).CounterSamples
+$gpu = @{}; $vram = @{}
+foreach ($c in $s) { if ($c.InstanceName -match 'pid_(\d+)_') { $id = [int]$matches[1]
+  if ($c.Path -like '*utilization percentage') { $gpu[$id] = [double]$gpu[$id] + $c.CookedValue } else { $vram[$id] = [double]$vram[$id] + $c.CookedValue } } }
+$out = @()
+foreach ($e in $exes) {
+  $roots = @($procs | Where-Object { $_.ExecutablePath -eq $e })
+  $all = @(); $q = New-Object System.Collections.Queue; foreach ($r in $roots) { $q.Enqueue($r) }
+  while ($q.Count) { $p = $q.Dequeue(); $all += $p; foreach ($c in @($kids[[int]$p.ProcessId])) { if ($c) { $q.Enqueue($c) } } }
+  $ram = 0; $g = 0; $vm = 0
+  foreach ($p in $all) { $id = [int]$p.ProcessId; $ram += $(if ($perf[$id]) { $perf[$id] } else { [double]$p.WorkingSetSize }); $g += [double]$gpu[$id]; $vm += [double]$vram[$id] }
+  $out += [pscustomobject]@{ exe = $e; procs = $all.Count; ram = [math]::Round($ram / 1MB, 1); gpu = [math]::Round([math]::Min($g, 100), 1); vram = [math]::Round($vm / 1MB, 1) }
+}
+ConvertTo-Json -InputObject @($out) -Compress
+"#;
+
+fn usage(paths: &[String]) -> serde_json::Value {
+    use std::io::Write;
+    let mut cmd = crate::runtime::hidden("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", USAGE_PS])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let Ok(mut child) = cmd.spawn() else {
+        return serde_json::json!([]);
+    };
+    if let Some(mut si) = child.stdin.take() {
+        let _ = si.write_all(serde_json::to_string(paths).unwrap_or_default().as_bytes());
+    }
+    child
+        .wait_with_output()
+        .ok()
+        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+        .unwrap_or_else(|| serde_json::json!([]))
+}
+
+/// Force stop: kill the app and every process it started (WebView2), by exe name.
+fn kill_app(exe: &Path) -> Result<(), String> {
+    let name = exe
+        .file_name()
+        .ok_or("bad path")?
+        .to_string_lossy()
+        .to_string();
+    let out = crate::runtime::hidden("taskkill")
+        .args(["/F", "/T", "/IM", &name])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// Size of the extension data: shared extension folders + each profile's "Extension…" folders.
+fn ext_data_size(root: &Path, app_dir: &Path, ids: &[String]) -> u64 {
+    let mut n: u64 = ids
+        .iter()
+        .map(|id| dir_size(&root.join("_extensions").join(id)))
+        .sum();
+    let wv = app_dir.join("data").join("profile").join("EBWebView");
+    if let Ok(rd) = std::fs::read_dir(&wv) {
+        for prof in rd.flatten().filter(|e| e.path().is_dir()) {
+            if let Ok(rd2) = std::fs::read_dir(prof.path()) {
+                for d in rd2.flatten() {
+                    if d.file_name().to_string_lossy().contains("Extension") {
+                        n += if d.path().is_dir() {
+                            dir_size(&d.path())
+                        } else {
+                            d.metadata().map(|m| m.len()).unwrap_or(0)
+                        };
+                    }
+                }
+            }
+        }
+    }
+    n
 }
 
 fn dir_size(p: &Path) -> u64 {
@@ -146,6 +239,8 @@ fn list_apps(root: &Path) -> Vec<AppInfo> {
                 cfg.built_with.clone()
             },
             size_mb: dir_size(&d) as f64 / 1_048_576.0,
+            data_mb: dir_size(&d.join("data")) as f64 / 1_048_576.0,
+            ext_mb: ext_data_size(root, &d, &cfg.extensions) as f64 / 1_048_576.0,
             exe: exe.display().to_string(),
             name: cfg.name,
             url: cfg.url,
@@ -522,6 +617,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             Err(e) => js_call("toast", format!("✖ {e}")),
                         }),
                     ),
+                    Ok(Msg::Stop { path }) => bg(
+                        p,
+                        Box::new(move || {
+                            let Some(name) = read_app(Path::new(&path)).map(|c| c.name) else {
+                                return js_call("toast", "✖ Not a rustpake app".to_string());
+                            };
+                            quit_app(Path::new(&path));
+                            if is_running(&name) {
+                                js_call("toast", "✖ The app did not close — try Force stop".to_string()) + ";refreshApps()"
+                            } else {
+                                js_call("toast", format!("✔ {name} closed")) + ";refreshApps()"
+                            }
+                        }),
+                    ),
+                    Ok(Msg::Kill { path }) => bg(
+                        p,
+                        Box::new(move || match kill_app(Path::new(&path)) {
+                            Ok(()) => js_call("toast", "✔ Force stopped (all its processes ended)".to_string()) + ";refreshApps()",
+                            Err(e) => js_call("toast", format!("✖ {e}")) + ";refreshApps()",
+                        }),
+                    ),
+                    Ok(Msg::Usage { paths }) => bg(p, Box::new(move || js_call("onUsage", usage(&paths)))),
                     Ok(Msg::Settings { path }) => {
                         let json = Path::new(&path).with_extension("json");
                         // Apps write their JSON on first launch; make sure there is one to edit.

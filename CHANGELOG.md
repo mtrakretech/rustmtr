@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.0 — 2026-11-22
+- **Manager: Close and Force stop** for running apps (Force stop ends the app and all its WebView2 processes)
+- **Manager: live usage per app** — RAM (app + WebView2 processes), GPU % and video memory, disk (folder / data),
+  extension data (extension files + their stored data); refreshed every few seconds
+- **New confirm dialogs** in the manager (delete, force stop, update a running app, remove extension)
+- **All Chrome shortcuts**, changeable in Settings → Keyboard shortcuts (click, press keys; ↺ resets one; Reset all):
+  Ctrl+T, Ctrl+W/Ctrl+F4, Ctrl+Shift+T (reopen closed tab), Ctrl+Tab/Ctrl+PgDn, Ctrl+Shift+Tab/Ctrl+PgUp,
+  Ctrl+1…8, Ctrl+9, Ctrl+L/Alt+D/F6, F5/Ctrl+R, Ctrl+Shift+R/Shift+F5, Alt+←/→, Alt+Home, F11 (Esc leaves),
+  Ctrl+=/-/0, Ctrl+P, Ctrl+F (find), Ctrl+Shift+I/F12, Ctrl+Shift+P/L/N, Ctrl+, , Ctrl+Shift+Q, plus copy link
+  and minimize (no default key). Stored as `"shortcuts"` in the app JSON.
+- ⋮ menu opens right under the ⋮ button at any window size, zoom and toolbar style
+- "Update available" no longer shows for an app that was just updated (the JSON's `built_with` is ignored)
+
 ## v0.10.1 — 2026-11-22
 - Settings → Pages: **Open links in new tabs** switch (off = links that open a new window load in the same tab)
 - Toolbar: hand cursor on the tab close ✕, tabs and buttons (text cursor only on the current tab's title)

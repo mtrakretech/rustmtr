@@ -68,6 +68,8 @@ pub struct AppConfig {
     pub lock_pin: Option<String>,
     /// Lock again this many minutes after unlocking. 0 = never (only on start / Ctrl+Shift+L).
     pub lock_timeout: u64,
+    /// Keyboard shortcut overrides: action → "Ctrl+T / Ctrl+N" ("" = no shortcut). See runtime::KEYS.
+    pub shortcuts: std::collections::BTreeMap<String, String>,
     /// PNG bytes of the window/tray icon (embedded only, never written to the JSON).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_png: Option<Vec<u8>>,
@@ -113,6 +115,7 @@ impl Default for AppConfig {
             multi_account: true,
             lock_pin: None,
             lock_timeout: 30,
+            shortcuts: Default::default(),
             icon_png: None,
         }
     }
@@ -195,7 +198,7 @@ pub fn read_app(exe: &std::path::Path) -> Option<AppConfig> {
                 Ok(serde_json::Value::Object(over)) => {
                     if let serde_json::Value::Object(b) = &mut base {
                         for (k, v) in over {
-                            if k != "icon_png" && !k.starts_with('_') {
+                            if k != "icon_png" && k != "built_with" && !k.starts_with('_') {
                                 b.insert(k, v);
                             }
                         }

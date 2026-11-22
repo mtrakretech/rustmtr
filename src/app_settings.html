@@ -24,6 +24,14 @@ button.dz{color:var(--err)}
 .bot{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:12px 22px;background:var(--bg);border-top:1px solid var(--line)}
 .msg{flex:1;font-size:12.5px;color:var(--mut)}.msg.err{color:var(--err)}.msg.ok{color:var(--ok)}
 .full{grid-column:1/-1}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:2px 18px}
+.kr{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+.kr .lb{flex:1;min-width:0}
+.kc{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;cursor:pointer;padding:3px;border-radius:8px;border:1px dashed transparent}
+.kc:hover{border-color:var(--line)}.kc.rec{border-color:var(--acc)}
+kbd{font:600 11.5px "Segoe UI",sans-serif;padding:2px 7px;border-radius:6px;background:var(--in);border:1px solid var(--line);border-bottom-width:2px;white-space:nowrap}
+.kc .none{color:var(--mut);font-size:12px;font-style:italic}
+.kx{border:0;background:none;color:var(--mut);padding:2px 6px;cursor:pointer;font-size:13px}.kx:hover{color:var(--tx)}
 </style></head><body>
 <div class="top"><h1>Settings<small id="nm"></small></h1><button id="json" title="Open the settings file in Notepad">Edit JSON…</button><button id="x">Close</button></div>
 <div class="wrap">
@@ -61,6 +69,9 @@ button.dz{color:var(--err)}
     <div class="row"><div class="t"><b>Default zoom</b></div><select class="s" id="zoom"><option value="0.75">75%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></div>
     <label class="l">User agent (empty = default)</label><input type="text" id="user_agent" placeholder="e.g. a phone user agent for the mobile layout">
   </div>
+  <div class="card full"><h2>⌨️ Keyboard shortcuts</h2><p class="d">Click a shortcut, then press the new keys. Several keys per action are separated by “ / ”. Ctrl+F (find) is built in.
+    <button id="kreset" style="float:right;margin-top:-26px">Reset all</button></p>
+    <div class="keys" id="keys"></div></div>
 </div>
 <div class="bot"><div class="msg" id="msg">Changes marked by a restart apply the next time the app opens.</div>
   <button id="save">Save</button><button class="p" id="saver">Save &amp; restart</button></div>
@@ -68,10 +79,43 @@ button.dz{color:var(--err)}
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
 const BOOLS = ['tabs', 'center','maximized','always_on_top','tray','start_hidden','autostart','toolbar','restore_tabs','multi_account','external_links','disable_context_menu','devtools'];
 const SELS = ['toolbar_style','toolbar_scale','zoom','lock_timeout'];
-let hasPin = false;
+let hasPin = false, KEYS = [];
+const comboOf = (e) => {
+  let k = e.key; if (!k || ['Control', 'Shift', 'Alt', 'Meta'].includes(k)) return '';
+  let shift = e.shiftKey;
+  if (k === '+') { k = '='; shift = false; }
+  if (k.length === 1) k = k.toUpperCase(); else if (k.startsWith('Arrow')) k = k.slice(5); else if (k === ' ') k = 'Space';
+  return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (shift ? 'Shift+' : '') + k;
+};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let recording = null;
+function drawKeys() {
+  $('keys').innerHTML = KEYS.map((k, i) => {
+    const parts = k.keys.split('/').map(x => x.trim()).filter(Boolean);
+    const chips = parts.length ? parts.map(p => `<kbd>${esc(p)}</kbd>`).join('') : '<span class="none">none</span>';
+    return `<div class="kr"><div class="lb">${esc(k.label)}</div>
+      <div class="kc${recording === i ? ' rec' : ''}" data-k="${i}" title="Click, then press keys">${recording === i ? '<span class="none">press keys… (Esc = cancel, Backspace = none)</span>' : chips}</div>
+      <button class="kx" data-r="${i}" title="Default: ${esc(k.def || 'none')}">↺</button></div>`;
+  }).join('');
+}
+$('keys').addEventListener('click', e => {
+  const c = e.target.closest('[data-k]'); if (c) { recording = +c.dataset.k; drawKeys(); return; }
+  const r = e.target.closest('[data-r]'); if (r) { KEYS[+r.dataset.r].keys = KEYS[+r.dataset.r].def; recording = null; drawKeys(); }
+});
+document.addEventListener('keydown', e => {
+  if (recording === null) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.key === 'Escape') { recording = null; drawKeys(); return; }
+  if (e.key === 'Backspace' && !e.ctrlKey && !e.altKey) { KEYS[recording].keys = ''; recording = null; drawKeys(); return; }
+  const c = comboOf(e); if (!c) return;
+  const other = KEYS.findIndex((k, i) => i !== recording && k.keys.split('/').map(x => x.trim()).includes(c));
+  if (other >= 0) { KEYS[other].keys = KEYS[other].keys.split('/').map(x => x.trim()).filter(x => x && x !== c).join(' / '); msg(`${c} moved from “${KEYS[other].label}”`, ''); }
+  KEYS[recording].keys = c; recording = null; drawKeys();
+}, true);
+$('kreset').onclick = () => { KEYS.forEach(k => k.keys = k.def); drawKeys(); };
 function pick(sel, v) { const o = [...sel.options].find(o => Math.abs(parseFloat(o.value) - parseFloat(v)) < 1e-6 || o.value === String(v)); if (o) sel.value = o.value; else { const n = new Option(String(v), String(v)); sel.add(n); sel.value = n.value; } }
 function load(s) {
-  $('nm').textContent = '· ' + s.name; hasPin = s.has_pin;
+  $('nm').textContent = '· ' + s.name; hasPin = s.has_pin; KEYS = s.keys || []; recording = null; drawKeys();
   BOOLS.forEach(k => $(k).checked = !!s[k]); SELS.forEach(k => pick($(k), s[k]));
   $('new_tab_url').value = s.new_tab_url || ''; $('user_agent').value = s.user_agent || '';
   $('cur').value = $('p1').value = $('p2').value = '';
@@ -86,6 +130,7 @@ function collect(restart, removePin) {
   if (a || b) { if (a.length < 4) return msg('PIN needs at least 4 characters', 'err'); if (a !== b) return msg('New PINs do not match', 'err'); }
   const o = { restart, remove_pin: !!removePin, pin: a, current: $('cur').value.trim() };
   BOOLS.forEach(k => o[k] = $(k).checked); SELS.forEach(k => o[k] = k === 'toolbar_style' ? $(k).value : parseFloat($(k).value));
+  o.shortcuts = Object.fromEntries(KEYS.map(k => [k.id, k.keys]));
   o.new_tab_url = $('new_tab_url').value.trim(); o.user_agent = $('user_agent').value.trim();
   send('s_save:' + JSON.stringify(o));
 }
@@ -94,6 +139,6 @@ $('saver').onclick = () => collect(true);
 $('rm').onclick = () => collect(false, true);
 $('x').onclick = () => send('s_close');
 $('json').onclick = () => send('settings_json');
-document.addEventListener('keydown', e => { if (e.key === 'Escape') send('s_close'); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && recording === null) send('s_close'); });
 send('s_ready');
 </script></body></html>

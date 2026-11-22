@@ -333,6 +333,70 @@ fn load_icon(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((img.into_raw(), w, h))
 }
 
+/// Keyboard shortcuts: (action, default keys, label). Keys are "Ctrl+Alt+Shift+Key", several split by " / ".
+pub const KEYS: &[(&str, &str, &str)] = &[
+    ("newtab", "Ctrl+T", "New tab"),
+    ("closetab", "Ctrl+W / Ctrl+F4", "Close tab"),
+    ("reopentab", "Ctrl+Shift+T", "Reopen closed tab"),
+    ("nexttab", "Ctrl+Tab / Ctrl+PageDown", "Next tab"),
+    ("prevtab", "Ctrl+Shift+Tab / Ctrl+PageUp", "Previous tab"),
+    ("tab1", "Ctrl+1", "Tab 1"),
+    ("tab2", "Ctrl+2", "Tab 2"),
+    ("tab3", "Ctrl+3", "Tab 3"),
+    ("tab4", "Ctrl+4", "Tab 4"),
+    ("tab5", "Ctrl+5", "Tab 5"),
+    ("tab6", "Ctrl+6", "Tab 6"),
+    ("tab7", "Ctrl+7", "Tab 7"),
+    ("tab8", "Ctrl+8", "Tab 8"),
+    ("tab9", "Ctrl+9", "Last tab"),
+    ("newaccount", "Ctrl+Shift+N", "New tab with another account"),
+    ("address", "Ctrl+L / Alt+D / F6", "Edit address"),
+    ("reload", "F5 / Ctrl+R", "Reload"),
+    (
+        "hardreload",
+        "Ctrl+Shift+R / Shift+F5 / Ctrl+F5",
+        "Hard reload",
+    ),
+    ("back", "Alt+Left / Alt+Backspace", "Back"),
+    ("forward", "Alt+Right", "Forward"),
+    ("home", "Alt+Home", "Home page"),
+    ("fullscreen", "F11", "Fullscreen"),
+    ("zoom_in", "Ctrl+= / Ctrl+Shift+=", "Zoom in"),
+    ("zoom_out", "Ctrl+- / Ctrl+Shift+-", "Zoom out"),
+    ("zoom_reset", "Ctrl+0", "Reset zoom"),
+    ("print", "Ctrl+P", "Print"),
+    ("copyurl", "", "Copy page link"),
+    ("devtools", "Ctrl+Shift+I / F12", "DevTools"),
+    ("pin", "Ctrl+Shift+P", "Pin on top"),
+    ("lock", "Ctrl+Shift+L", "Lock with PIN"),
+    ("settings", "Ctrl+,", "Settings"),
+    ("minimize", "", "Minimize / hide"),
+    ("quitapp", "Ctrl+Shift+Q", "Quit app"),
+];
+
+/// Effective shortcuts (defaults + the app's overrides) as action → keys.
+fn shortcut_list(
+    cfg_keys: &std::collections::BTreeMap<String, String>,
+) -> Vec<(String, String, String, String)> {
+    KEYS.iter()
+        .map(|(a, d, l)| {
+            let cur = cfg_keys.get(*a).cloned().unwrap_or_else(|| d.to_string());
+            (a.to_string(), cur, d.to_string(), l.to_string())
+        })
+        .collect()
+}
+
+/// Combo → action lookup table for the page / toolbar scripts.
+fn keys_json(cfg_keys: &std::collections::BTreeMap<String, String>) -> String {
+    let mut m = serde_json::Map::new();
+    for (a, cur, _, _) in shortcut_list(cfg_keys) {
+        for k in cur.split('/').map(str::trim).filter(|k| !k.is_empty()) {
+            m.entry(k.to_string()).or_insert(a.clone().into());
+        }
+    }
+    serde_json::Value::Object(m).to_string()
+}
+
 /// IPC commands a tab's web page may send (everything else is toolbar / manager only).
 const TAB_CMDS: &[&str] = &[
     "info",
@@ -352,30 +416,39 @@ const TAB_CMDS: &[&str] = &[
     "hover",
     "lock",
     "newaccount",
+    "reopentab",
+    "tabn",
+    "hardreload",
+    "home",
+    "exitfs",
+    "quitapp",
+    "minimize",
 ];
 
 const PAGE_JS: &str = r#"
 (() => {
   if (window.__rustpake || window.top !== window) return; window.__rustpake = true;
   const send = (m) => window.ipc && window.ipc.postMessage(m);
+  // Keyboard shortcuts: combo → action table from the app (window.__rpKeys, changeable in Settings).
+  const combo = (e) => {
+    let k = e.key; if (!k || ['Control', 'Shift', 'Alt', 'Meta'].includes(k)) return '';
+    let shift = e.shiftKey;
+    if (k === '+') { k = '='; shift = false; }
+    if (k.length === 1) k = k.toUpperCase(); else if (k.startsWith('Arrow')) k = k.slice(5); else if (k === ' ') k = 'Space';
+    return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (shift ? 'Shift+' : '') + k;
+  };
   window.addEventListener('keydown', (e) => {
-    const k = e.key, c = e.ctrlKey || e.metaKey;
-    if (k === 'F11') { e.preventDefault(); send('fullscreen'); }
-    else if (k === 'F5' || (c && !e.shiftKey && (k === 'r' || k === 'R'))) { e.preventDefault(); location.reload(); }
-    else if (c && (k === '=' || k === '+')) { e.preventDefault(); send('zoom_in'); }
-    else if (c && k === '-') { e.preventDefault(); send('zoom_out'); }
-    else if (c && k === '0') { e.preventDefault(); send('zoom_reset'); }
-    else if (e.altKey && k === 'ArrowLeft') { e.preventDefault(); history.back(); }
-    else if (e.altKey && k === 'ArrowRight') { e.preventDefault(); history.forward(); }
-    else if (c && e.shiftKey && (k === 'I' || k === 'i')) { e.preventDefault(); send('devtools'); }
-    else if (c && e.shiftKey && (k === 'P' || k === 'p')) { e.preventDefault(); send('pin'); }
-    else if (c && e.shiftKey && (k === 'L' || k === 'l')) { e.preventDefault(); send('lock'); }
-    else if (c && e.shiftKey && (k === 'N' || k === 'n')) { e.preventDefault(); send('newaccount'); }
-    else if (c && k === ',') { e.preventDefault(); send('settings'); }
-    else if (c && (k === 't' || k === 'T')) { e.preventDefault(); send('newtab:'); }
-    else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); send('address'); }
-    else if (c && (k === 'w' || k === 'W')) { e.preventDefault(); send('closetab'); }
-    else if (c && k === 'Tab') { e.preventDefault(); send(e.shiftKey ? 'prevtab' : 'nexttab'); }
+    if (e.key === 'Escape') send('exitfs');
+    const a = (window.__rpKeys || {})[combo(e)]; if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    if (a === 'reload' || a === 'hardreload') location.reload();
+    else if (a === 'back') history.back();
+    else if (a === 'forward') history.forward();
+    else if (a === 'print') window.print();
+    else if (a === 'copyurl') navigator.clipboard.writeText(location.href).catch(() => {});
+    else if (a === 'newtab') send('newtab:');
+    else if (/^tab\d$/.test(a)) send('tabn:' + a.slice(3));
+    else send(a);
   }, true);
 
   // Report title / url / favicon to the toolbar.
@@ -533,27 +606,26 @@ function edit(mode) {
 document.addEventListener('mousedown', e => { if (editing() && !e.target.closest('#ab')) stopEdit(); }, true);
 window.addEventListener('blur', () => { if (editing()) { stopEdit(); if (hoverMode) send('unhover'); } });
 function stopEdit() { const was = document.querySelector('.bar').classList.contains('editing'); document.querySelector('.bar').classList.remove('editing'); if (was) send('focustab'); }
-// Same shortcuts as in the page, for when the toolbar has keyboard focus.
+// Same shortcut table as the page (setKeys), for when the toolbar has keyboard focus.
+let KEYS = {};
+function setKeys(k) { KEYS = k || {}; }
+const comboOf = (e) => {
+  let k = e.key; if (!k || ['Control', 'Shift', 'Alt', 'Meta'].includes(k)) return '';
+  let shift = e.shiftKey;
+  if (k === '+') { k = '='; shift = false; }
+  if (k.length === 1) k = k.toUpperCase(); else if (k.startsWith('Arrow')) k = k.slice(5); else if (k === ' ') k = 'Space';
+  return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (shift ? 'Shift+' : '') + k;
+};
 document.addEventListener('keydown', e => {
-  if (e.target.closest && e.target.closest('#ab') && !(e.ctrlKey && /^[tTwWlL]$/.test(e.key))) return;
-  const k = e.key, c = e.ctrlKey || e.metaKey;
-  let m = null;
-  if (k === 'F11') m = 'fullscreen';
-  else if (k === 'F5' || (c && !e.shiftKey && (k === 'r' || k === 'R'))) m = 'reload';
-  else if (c && (k === '=' || k === '+')) m = 'zoom_in';
-  else if (c && k === '-') m = 'zoom_out';
-  else if (c && k === '0') m = 'zoom_reset';
-  else if (e.altKey && k === 'ArrowLeft') m = 'back';
-  else if (e.altKey && k === 'ArrowRight') m = 'forward';
-  else if (c && e.shiftKey && (k === 'P' || k === 'p')) m = 'pin';
-  else if (c && e.shiftKey && (k === 'L' || k === 'l')) m = 'lock';
-  else if (c && e.shiftKey && (k === 'N' || k === 'n')) m = 'newaccount';
-  else if (c && k === ',') m = 'settings';
-  else if (c && (k === 't' || k === 'T')) m = 'newtab:';
-  else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); edit('url'); return; }
-  else if (c && (k === 'w' || k === 'W')) m = 'closetab';
-  else if (c && k === 'Tab') m = e.shiftKey ? 'prevtab' : 'nexttab';
-  if (m) { e.preventDefault(); send(m); }
+  const a = KEYS[comboOf(e)];
+  const inField = e.target.closest && e.target.closest('#ab');
+  if (!a || (inField && !['newtab', 'closetab', 'address', 'reopentab'].includes(a))) return;
+  e.preventDefault();
+  if (a === 'address') edit('url');
+  else if (a === 'copyurl') navigator.clipboard.writeText(cur).catch(() => {});
+  else if (a === 'newtab') send('newtab:');
+  else if (/^tab\d$/.test(a)) send('tabn:' + a.slice(3));
+  else send(a);
 }, true);
 $('ab').onsubmit = e => {
   e.preventDefault();
@@ -607,7 +679,11 @@ document.addEventListener('mousedown', e => {
   else if (e.target.closest('#back')) send('back');
   else if (e.target.closest('#fwd')) send('forward');
   else if (e.target.closest('#reload')) send('reload');
-  else if (e.target.closest('#menu')) send('menu');
+  else if (e.target.closest('#menu')) {
+    // where the ⋮ button is, as a fraction of the toolbar (independent of zoom / scale)
+    const r = $('menu').getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+    send('menu:' + JSON.stringify([r.right / W, r.bottom / H]));
+  }
 });
 document.addEventListener('dblclick', e => { if (!e.target.closest('.tab,.b,#ab')) send('newtab:'); });
 window.addEventListener('message', () => {});
@@ -666,7 +742,8 @@ fn base_builder<'a>(web: &'a mut WebContext, c: &Ctx) -> WebViewBuilder<'a> {
         b = b
             .with_browser_extensions_enabled(true)
             .with_default_context_menus(!c.cfg.disable_context_menu)
-            .with_browser_accelerator_keys(c.cfg.devtools)
+            // Ctrl+F find, Ctrl+P print etc. (our own shortcut table runs first in the page)
+            .with_browser_accelerator_keys(true)
             .with_additional_browser_args(&args);
     }
     b
@@ -694,7 +771,8 @@ fn make_tab(
     url: &str,
     bounds: Rect,
 ) -> wry::Result<WebView> {
-    let mut init = String::from(PAGE_JS);
+    let mut init = format!("window.__rpKeys={};", keys_json(&c.cfg.shortcuts));
+    init.push_str(PAGE_JS);
     if let Some(css) = &c.cfg.inject_css {
         init.push_str(&format!(
             "document.addEventListener('DOMContentLoaded',()=>{{const s=document.createElement('style');s.textContent={};document.head.appendChild(s);}});",
@@ -1231,6 +1309,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     LOCKED.store(locked, std::sync::atomic::Ordering::Relaxed);
     let mut unlocked_at = std::time::Instant::now();
     let mut lock_fails: u32 = 0;
+    let mut shortcuts = cfg.shortcuts.clone();
+    let mut closed: Vec<(String, u32)> = Vec::new();
     // Current settings as shown in the in-app Settings screen (updated on save).
     let mut live = serde_json::to_value(&cfg).unwrap_or_default();
     if let Some(o) = live.as_object_mut() {
@@ -1374,10 +1454,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             BAR_LAST.lock().unwrap_or_else(|e| e.into_inner()).clear();
                             if let Some(b) = &bar {
                                 let _ = b.evaluate_script(&format!(
-                                    "setAppIcon({});setNewTab({});setZoom({zoom});setHover({})",
+                                    "setAppIcon({});setNewTab({});setZoom({zoom});setHover({});setKeys({})",
                                     serde_json::to_string(&app_icon).unwrap_or_default(),
                                     serde_json::to_string(&new_tab_url).unwrap_or_default(),
-                                    hover_mode()
+                                    hover_mode(),
+                                    keys_json(&shortcuts)
                                 ));
                             }
                             render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
@@ -1435,7 +1516,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     if let Some(i) =
                                         id.and_then(|id| tabs.iter().position(|t| t.id == id))
                                     {
-                                        tabs.remove(i);
+                                        let t = tabs.remove(i);
+                                        closed.push((t.url.clone(), t.account));
+                                        if closed.len() > 25 {
+                                            closed.remove(0);
+                                        }
                                         if i < active || active >= tabs.len() {
                                             active = active.saturating_sub(1);
                                         }
@@ -1443,6 +1528,50 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                         render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                                         save_session(&session_file, &cfg, &tabs, active);
                                     }
+                                }
+                            }
+                            "reopentab" if cfg.tabs => {
+                                if let Some((u, acc)) = closed.pop() {
+                                    let _ = proxy.send_event(UserEvent::NewTab(u, Some(acc)));
+                                }
+                            }
+                            "tabn" => {
+                                if let Ok(n) = arg.parse::<usize>() {
+                                    let i = if n >= 9 { tabs.len().saturating_sub(1) } else { n.saturating_sub(1) };
+                                    if i < tabs.len() && !locked {
+                                        active = i;
+                                        activate(&tabs, active);
+                                        render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                                        save_session(&session_file, &cfg, &tabs, active);
+                                    }
+                                }
+                            }
+                            "hardreload" => {
+                                if let Some(t) = tabs.get(active) {
+                                    let _ = t.view.evaluate_script("location.reload()");
+                                }
+                            }
+                            "home" => {
+                                if let Some(t) = tabs.get(active) {
+                                    let _ = t.view.load_url(&cfg.url);
+                                }
+                            }
+                            "print" => {
+                                if let Some(t) = tabs.get(active) {
+                                    let _ = t.view.evaluate_script("window.print()");
+                                }
+                            }
+                            "exitfs" if fullscreen => {
+                                fullscreen = false;
+                                window.set_fullscreen(None);
+                                layout(&window, &tabs, &bar, bar_h(fullscreen));
+                            }
+                            "quitapp" => todo.push(Action::Quit),
+                            "minimize" => {
+                                if cfg.tray {
+                                    window.set_visible(false);
+                                } else {
+                                    window.set_minimized(true);
                                 }
                             }
                             "nexttab" | "prevtab" if tabs.len() > 1 => {
@@ -1613,6 +1742,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 st["always_on_top"] = pinned.into();
                                 st["autostart"] = autostart_enabled(&cfg.name).into();
                                 st["lock_pin"] = serde_json::Value::Null;
+                                st["keys"] = shortcut_list(&shortcuts)
+                                    .into_iter()
+                                    .map(|(a, cur, def, label)| serde_json::json!({"id": a, "keys": cur, "def": def, "label": label}))
+                                    .collect();
                                 let _ = set_view.evaluate_script(&format!("load({st})"));
                             }
                             "s_close" if tab.is_none() => {
@@ -1665,6 +1798,25 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 lock_timeout = v["lock_timeout"].as_u64().unwrap_or(lock_timeout);
                                 unlocked_at = std::time::Instant::now();
+                                if let Some(m) = v.get("shortcuts").and_then(|x| x.as_object()) {
+                                    // keep only real changes from the defaults
+                                    shortcuts = m
+                                        .iter()
+                                        .filter_map(|(k, x)| {
+                                            let x = x.as_str()?.trim().to_string();
+                                            let def = KEYS.iter().find(|d| d.0 == k)?.1;
+                                            (x != def).then(|| (k.clone(), x))
+                                        })
+                                        .collect();
+                                    v["shortcuts"] = serde_json::to_value(&shortcuts).unwrap_or_default();
+                                    let kj = keys_json(&shortcuts);
+                                    for t in &tabs {
+                                        let _ = t.view.evaluate_script(&format!("window.__rpKeys={kj}"));
+                                    }
+                                    if let Some(b) = &bar {
+                                        let _ = b.evaluate_script(&format!("setKeys({kj})"));
+                                    }
+                                }
                                 let top = v["always_on_top"].as_bool().unwrap_or(pinned);
                                 if top != pinned {
                                     todo.push(Action::Pin);
@@ -1693,11 +1845,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     use tao::platform::windows::WindowExtWindows;
                                     use tray_icon::menu::ContextMenu;
                                     let (w, _) = win_size(&window);
+                                    let br = if hover_mode() { pill_rect(w) } else { rect(0.0, 0.0, w, bar_height()) };
+                                    let (bx, by, bw, bh) = match (br.position, br.size) {
+                                        (tao::dpi::Position::Logical(p), tao::dpi::Size::Logical(s)) => (p.x, p.y, s.width, s.height),
+                                        _ => (0.0, 0.0, w, bar_height()),
+                                    };
+                                    let (fx, fy) = serde_json::from_str::<(f64, f64)>(arg).unwrap_or((1.0, 1.0));
+                                    // Right edge of the menu under the right edge of the ⋮ button (menu ≈ 320 px wide).
+                                    let mw = 320.0;
+                                    let x = (bx + fx.clamp(0.0, 1.0) * bw - mw).clamp(0.0, (w - mw).max(0.0));
+                                    let y = by + fy.clamp(0.0, 1.0) * bh + 2.0;
                                     unsafe {
-                                        menu.show_context_menu_for_hwnd(
-                                            window.hwnd() as _,
-                                            Some(LogicalPosition::new(w - 240.0, bar_height() + if hover_mode() { 8.0 } else { 0.0 }).into()),
-                                        );
+                                        menu.show_context_menu_for_hwnd(window.hwnd() as _, Some(LogicalPosition::new(x, y).into()));
                                     }
                                 }
                             }
