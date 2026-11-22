@@ -118,6 +118,8 @@ enum UserEvent {
     ExtLoaded(String, Result<crate::wv2::RtExt, String>),
     /// Hide the floating toolbar if nothing re-showed it since (generation number).
     HideBar(u64),
+    /// Periodic check for the PIN lock timeout.
+    Tick,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -169,6 +171,8 @@ enum Action {
     Folder,
     ClearData,
     Quit,
+    Lock,
+    LockSettings,
 }
 
 pub fn fatal(msg: &str) -> ! {
@@ -330,6 +334,7 @@ const TAB_CMDS: &[&str] = &[
     "nexttab",
     "prevtab",
     "hover",
+    "lock",
 ];
 
 const PAGE_JS: &str = r#"
@@ -347,6 +352,7 @@ const PAGE_JS: &str = r#"
     else if (e.altKey && k === 'ArrowRight') { e.preventDefault(); history.forward(); }
     else if (c && e.shiftKey && (k === 'I' || k === 'i')) { e.preventDefault(); send('devtools'); }
     else if (c && e.shiftKey && (k === 'P' || k === 'p')) { e.preventDefault(); send('pin'); }
+    else if (c && e.shiftKey && (k === 'L' || k === 'l')) { e.preventDefault(); send('lock'); }
     else if (c && k === ',') { e.preventDefault(); send('settings'); }
     else if (c && (k === 't' || k === 'T')) { e.preventDefault(); send('newtab:'); }
     else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); send('address'); }
@@ -427,6 +433,8 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 .b{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;cursor:default;flex:none;color:var(--mut);font-size:16px}
 .b:hover{background:var(--hov);color:var(--tx)}.b img{width:16px;height:16px}.b.on{color:var(--acc);background:var(--hov)}
 .b.off img{filter:grayscale(1);opacity:.4}
+.b svg{display:block}.b.done{color:#3fb950}
+.tab.on{cursor:text}
 .sep{width:1px;height:18px;background:var(--hov);margin:0 2px}
 .tabs .b{flex:none}
 .zm{display:flex;align-items:center;gap:1px}.b.s{width:22px;font-size:15px}
@@ -440,20 +448,21 @@ body.hover .tab{height:28px}
 .ab button{height:28px;border:0;border-radius:8px;padding:0 10px;background:var(--hov);color:var(--tx);font:inherit;cursor:pointer}
 .ab button[type=submit]{background:var(--acc);color:#111;font-weight:600}
 </style></head><body><div class="bar">
-<div class="b" id="back" title="Back (Alt+←)">←</div><div class="b" id="fwd" title="Forward (Alt+→)">→</div><div class="b" id="reload" title="Reload (F5)">⟳</div>
-<div class="b" id="addr" title="Address / change link (Ctrl+L)">🌐</div>
+<div class="b" id="back" title="Back (Alt+←)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></div><div class="b" id="fwd" title="Forward (Alt+→)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div><div class="b" id="reload" title="Reload (F5)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></div>
+<div class="b" id="addr" title="Address / change link (Ctrl+L) — or click the current tab"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div>
 <div class="tabs" id="tabs"></div>
 <form class="ab" id="ab"><input id="abin" spellcheck="false" autocomplete="off">
   <label title="Also open this page for new tabs (＋)"><input type="checkbox" id="abnt"> New tab page</label>
   <button type="submit">Go</button><button type="button" id="abx">✕</button></form>
 <div class="sep"></div>
-<div class="zm"><div class="b s" id="zout" title="Zoom out (Ctrl+-)">−</div><div class="zv" id="zval" title="Reset zoom (Ctrl+0)">100%</div><div class="b s" id="zin" title="Zoom in (Ctrl+=)">+</div></div>
+<div class="zm"><div class="b s" id="zout" title="Zoom out (Ctrl+-)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg></div><div class="zv" id="zval" title="Reset zoom (Ctrl+0)">100%</div><div class="b s" id="zin" title="Zoom in (Ctrl+=)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></div></div>
 <div class="sep"></div><div id="exts" style="display:flex;gap:2px"></div>
-<div class="b" id="pin" title="Pin on top (Ctrl+Shift+P)">📌</div>
-<div class="b" id="fs" title="Fullscreen (F11)">⛶</div>
-<div class="b" id="copy" title="Copy page link">⧉</div>
-<div class="b" id="open" title="Open page in your browser">↗</div>
-<div class="b" id="menu" title="Menu">⋮</div></div>
+<div class="b" id="pin" title="Pin on top (Ctrl+Shift+P)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3z"/></svg></div>
+<div class="b" id="fs" title="Fullscreen (F11)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg></div>
+<div class="b" id="copy" title="Copy page link"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></div>
+<div class="b" id="open" title="Open page in your browser"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg></div>
+<div class="b" id="lockb" title="Lock with PIN (Ctrl+Shift+L)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+<div class="b" id="menu" title="Menu"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="19" r="1.4" fill="currentColor"/></svg></div></div>
 <script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
 const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -502,6 +511,7 @@ document.addEventListener('keydown', e => {
   else if (e.altKey && k === 'ArrowLeft') m = 'back';
   else if (e.altKey && k === 'ArrowRight') m = 'forward';
   else if (c && e.shiftKey && (k === 'P' || k === 'p')) m = 'pin';
+  else if (c && e.shiftKey && (k === 'L' || k === 'l')) m = 'lock';
   else if (c && k === ',') m = 'settings';
   else if (c && (k === 't' || k === 'T')) m = 'newtab:';
   else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); edit('url'); return; }
@@ -526,7 +536,7 @@ function render(s) {
     $('tabs').innerHTML = s.tabs.map(t => `<div class="tab ${t.active?'on':''}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
       <img src="${esc(t.icon||appIcon)}" onerror="if(appIcon&&this.src!==appIcon)this.src=appIcon;else this.style.visibility='hidden'"><span>${esc(t.title||host(t.url)||'New tab')}</span>
       ${s.tabs.length>1?`<div class="x" data-close="${t.id}">×</div>`:''}</div>`).join('') +
-      `<div class="b" id="add" title="New tab: ${esc(newTab)} (right-click to change)">＋</div>`;
+      `<div class="b" id="add" title="New tab: ${esc(newTab)} (right-click to change)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></div>`;
   } else {
     const t = s.tabs.find(t => t.active) || {};
     $('tabs').innerHTML = `<div class="title">${esc(t.title)}</div>`;
@@ -539,7 +549,12 @@ function render(s) {
 document.addEventListener('mousedown', e => {
   const c = e.target.closest('[data-close]'); if (c) { send('close:' + c.dataset.close); return; }
   const t = e.target.closest('[data-id]');
-  if (t) { if (e.button === 1) send('close:' + t.dataset.id); else send('tab:' + t.dataset.id); return; }
+  if (t) {
+    if (e.button === 1) send('close:' + t.dataset.id);
+    else if (e.button === 0 && t.classList.contains('on')) { e.preventDefault(); edit('url'); }
+    else send('tab:' + t.dataset.id);
+    return;
+  }
   const x = e.target.closest('[data-ext]'); if (x) { if (e.button === 0) send('ext:' + x.dataset.ext); return; }
   if (e.target.closest('#ab')) return;
   if (e.target.closest('#addr')) { e.preventDefault(); edit('url'); return; }
@@ -549,7 +564,8 @@ document.addEventListener('mousedown', e => {
   else if (e.target.closest('#zout')) send('zoom_out');
   else if (e.target.closest('#zval')) send('zoom_reset');
   else if (e.target.closest('#fs')) send('fullscreen');
-  else if (e.target.closest('#copy')) { navigator.clipboard.writeText(cur).then(() => { const c = $('copy'); c.textContent = '✓'; setTimeout(() => c.textContent = '⧉', 1200); }).catch(() => {}); }
+  else if (e.target.closest('#copy')) { navigator.clipboard.writeText(cur).then(() => { const c = $('copy'); c.classList.add('done'); c.title = 'Copied!'; setTimeout(() => { c.classList.remove('done'); c.title = 'Copy page link'; }, 1200); }).catch(() => {}); }
+  else if (e.target.closest('#lockb')) send('lock');
   else if (e.target.closest('#open')) { if (/^https?:/.test(cur)) send('external:' + cur); }
   else if (e.target.closest('#back')) send('back');
   else if (e.target.closest('#fwd')) send('forward');
@@ -858,13 +874,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     }
     let window = wb.build(&event_loop)?;
     // Saved position no longer on any screen (monitor unplugged, resolution changed) → centre it.
-    if state.width >= 200 && !state.maximized {
+    if (state.width >= 200 || cfg.center) && !state.maximized {
         let (cx, cy) = (state.x + 60, state.y + 20);
         let on_screen = window.available_monitors().any(|m| {
             let (p, s) = (m.position(), m.size());
             cx >= p.x && cy >= p.y && cx < p.x + s.width as i32 && cy < p.y + s.height as i32
         });
-        if !on_screen {
+        if !on_screen || cfg.center {
             if let Some(m) = window
                 .current_monitor()
                 .or_else(|| window.primary_monitor())
@@ -931,6 +947,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut next_id: u32 = 1;
     let mut tabs: Vec<Tab> = vec![];
     let bar;
+    let lock_view;
     {
         let c = Ctx {
             cfg: &cfg,
@@ -950,7 +967,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 rect(0.0, top, w, h - top),
             )?;
             let _ = view.zoom(state.zoom);
-            if i != active {
+            if i != active || cfg.lock_pin.is_some() {
                 let _ = view.set_visible(false);
             }
             tabs.push(Tab {
@@ -976,11 +993,25 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             None
         };
-        if fullscreen || hover_mode() {
+        if fullscreen || hover_mode() || cfg.lock_pin.is_some() {
             if let Some(b) = &bar {
                 let _ = b.set_visible(false);
             }
         }
+        lock_view = {
+            let p = c.proxy.clone();
+            let b = base_builder(&mut web, &c)
+                .with_html(LOCK_HTML)
+                .with_bounds(rect(0.0, 0.0, w, h))
+                .with_visible(cfg.lock_pin.is_some())
+                .with_ipc_handler(move |req| {
+                    let _ = p.send_event(UserEvent::Ipc {
+                        tab: None,
+                        msg: req.body().clone(),
+                    });
+                });
+            build_child(b, &window)?
+        };
     }
 
     // ---- menu (tray + ⋮ button) -------------------------------------------------------------
@@ -1021,6 +1052,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let m_settings = MenuItem::new("Edit settings…\tCtrl+,", true, None);
     let m_folder = MenuItem::new("Open app folder", true, None);
     let m_clear = MenuItem::new("Clear data && log out", true, None);
+    let m_lock = MenuItem::new("Lock now\tCtrl+Shift+L", true, None);
+    let m_lockset = MenuItem::new("PIN lock…", true, None);
     let m_quit = MenuItem::new("Quit", true, None);
     for (id, a) in [
         (m_show.id(), Action::Show),
@@ -1033,6 +1066,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         (m_settings.id(), Action::Settings),
         (m_folder.id(), Action::Folder),
         (m_clear.id(), Action::ClearData),
+        (m_lock.id(), Action::Lock),
+        (m_lockset.id(), Action::LockSettings),
         (m_quit.id(), Action::Quit),
     ] {
         actions.insert(id.clone(), a);
@@ -1057,6 +1092,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         &m_shortcut,
         &m_settings,
         &m_folder,
+        &m_lock,
+        &m_lockset,
         &m_clear,
         &s4,
         &m_quit,
@@ -1112,6 +1149,21 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut manage: Option<(Window, WebView)> = None;
     let mut manage_status = String::new();
     let mut bar_gen: u64 = 0;
+    let mut pin = cfg.lock_pin.clone().filter(|p| !p.is_empty());
+    let mut lock_timeout = cfg.lock_timeout;
+    let mut locked = pin.is_some();
+    LOCKED.store(locked, std::sync::atomic::Ordering::Relaxed);
+    let mut unlocked_at = std::time::Instant::now();
+    let mut lock_fails: u32 = 0;
+    {
+        let p = proxy.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            if p.send_event(UserEvent::Tick).is_err() {
+                break;
+            }
+        });
+    }
     // Fallback icon for tabs whose page has no (loadable) favicon.
     let app_icon = cfg
         .icon_png
@@ -1156,6 +1208,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                         layout(&window, &tabs, &bar, bar_h(fullscreen));
+                        let (lw, lh) = win_size(&window);
+                        let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
                         save_window(&state_file, &window, zoom);
                     }
                     WindowEvent::Moved(_) => save_window(&state_file, &window, zoom),
@@ -1195,7 +1249,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 });
                                 next_id += 1;
                                 active = tabs.len() - 1;
-                                activate(&tabs, active);
+                                if !locked {
+                                    activate(&tabs, active);
+                                } else if let Some(t) = tabs.last() {
+                                    let _ = t.view.set_visible(false);
+                                }
                                 render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                                 save_session(&session_file, &cfg, &tabs, active);
                             }
@@ -1396,6 +1454,56 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             render_manage(&manage, &exts, &manage_status);
                         }
                             "pin" => todo.push(Action::Pin),
+                            "lock" => todo.push(if pin.is_some() { Action::Lock } else { Action::LockSettings }),
+                            "l_ready" if tab.is_none() => {
+                                if locked {
+                                    todo.push(Action::Lock);
+                                }
+                            }
+                            "unlock" if tab.is_none() && locked => {
+                                if pin.as_deref() == Some(crate::config::pin_hash(arg).as_str()) {
+                                    locked = false;
+                                    LOCKED.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    BAR_LAST.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                                    render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                                    lock_fails = 0;
+                                    unlocked_at = std::time::Instant::now();
+                                    let _ = lock_view.set_visible(false);
+                                    activate(&tabs, active);
+                                    if let Some(b) = &bar {
+                                        let _ = b.set_visible(!hover_mode() && !fullscreen);
+                                    }
+                                    layout(&window, &tabs, &bar, bar_h(fullscreen));
+                                } else {
+                                    lock_fails += 1;
+                                    let _ = lock_view.evaluate_script(&format!("bad({lock_fails})"));
+                                }
+                            }
+                            "setpin" if tab.is_none() && !locked => {
+                                #[derive(Deserialize)]
+                                struct SetPin {
+                                    pin: String,
+                                    timeout: u64,
+                                }
+                                if let Ok(sp) = serde_json::from_str::<SetPin>(arg) {
+                                    if !sp.pin.trim().is_empty() {
+                                        pin = Some(crate::config::pin_hash(&sp.pin));
+                                    }
+                                    lock_timeout = sp.timeout;
+                                    unlocked_at = std::time::Instant::now();
+                                    let _ = patch_settings(serde_json::json!({ "lock_pin": pin, "lock_timeout": lock_timeout }));
+                                    let _ = lock_view.evaluate_script("saved()");
+                                }
+                            }
+                            "removepin" if tab.is_none() && !locked => {
+                                pin = None;
+                                let _ = patch_settings(serde_json::json!({ "lock_pin": null }));
+                                let _ = lock_view.evaluate_script("saved()");
+                            }
+                            "l_close" if tab.is_none() && !locked => {
+                                let _ = lock_view.set_visible(false);
+                                activate(&tabs, active);
+                            }
                             "quit" if tab.is_none() => todo.push(Action::Quit),
                             "settings" => todo.push(Action::Settings),
                             "menu" => {
@@ -1485,6 +1593,15 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     pending_loads = pending_loads.saturating_sub(1);
                     if pending_loads == 0 {
                         let _ = proxy.send_event(UserEvent::ExtsChanged);
+                    }
+                }
+                UserEvent::Tick => {
+                    if !locked
+                        && pin.is_some()
+                        && lock_timeout > 0
+                        && unlocked_at.elapsed().as_secs() >= lock_timeout * 60
+                    {
+                        todo.push(Action::Lock);
                     }
                 }
                 UserEvent::HideBar(g) => {
@@ -1805,6 +1922,38 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         let _ = std::fs::write(data_dir.join(".clear"), b"1");
                         restart();
                     }
+                    Action::Lock => {
+                        if pin.is_some() {
+                            locked = true;
+                            LOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
+                            window.set_title(&cfg.name);
+                            for t in &tabs {
+                                let _ = t.view.set_visible(false);
+                            }
+                            if let Some(b) = &bar {
+                                let _ = b.set_visible(false);
+                            }
+                            for (w, _) in &popups {
+                                w.set_visible(false);
+                            }
+                            let (lw, lh) = win_size(&window);
+                            let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
+                            let _ = lock_view.set_visible(true);
+                            raise(&lock_view);
+                            let _ = lock_view.focus();
+                            let _ = lock_view.evaluate_script(&format!(
+                                "show('unlock',true,{lock_timeout},{})",
+                                serde_json::to_string(&cfg.name).unwrap_or_default()
+                            ));
+                        } else {
+                            todo_lock_settings(&lock_view, &window, &cfg.name, false, lock_timeout);
+                        }
+                    }
+                    Action::LockSettings => {
+                        if !locked {
+                            todo_lock_settings(&lock_view, &window, &cfg.name, pin.is_some(), lock_timeout);
+                        }
+                    }
                     Action::Quit => {
                         save_window(&state_file, &window, zoom);
                         *control_flow = ControlFlow::Exit;
@@ -1875,6 +2024,90 @@ $('link').addEventListener('keydown', e => { if (e.key === 'Enter') $('add').cli
 send('m_ready');
 </script></body></html>"##;
 
+/// Show the PIN settings screen (set / change / remove PIN, timeout).
+fn todo_lock_settings(
+    lock_view: &WebView,
+    window: &Window,
+    name: &str,
+    has_pin: bool,
+    timeout: u64,
+) {
+    let (lw, lh) = win_size(window);
+    let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
+    let _ = lock_view.set_visible(true);
+    raise(lock_view);
+    let _ = lock_view.focus();
+    let _ = lock_view.evaluate_script(&format!(
+        "show('set',{has_pin},{timeout},{})",
+        serde_json::to_string(name).unwrap_or_default()
+    ));
+}
+
+const LOCK_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#15171b;--card:#1e2127;--tx:#e9ebf0;--mut:#8d95a6;--line:#2c313a;--acc:#f08a2c;--err:#ff6b62;--ok:#3fb950}
+@media (prefers-color-scheme:light){:root{--bg:#eef0f3;--card:#fff;--tx:#1d1f23;--mut:#666d7a;--line:#d9dce2}}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px "Segoe UI",system-ui,sans-serif;user-select:none}
+.w{height:100%;display:grid;place-items:center}
+.c{width:min(360px,90vw);background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px;box-shadow:0 10px 40px rgba(0,0,0,.25);text-align:center}
+.ic{width:52px;height:52px;margin:0 auto 12px;border-radius:14px;display:grid;place-items:center;background:var(--bg);color:var(--acc)}
+h2{margin:0 0 4px;font-size:18px}p{margin:0 0 18px;color:var(--mut);font-size:13px}
+input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--tx);font:inherit;outline:none;margin-bottom:10px;text-align:center;letter-spacing:.2em}
+select{letter-spacing:0;text-align:left}input:focus,select:focus{border-color:var(--acc)}
+label{display:block;text-align:left;font-size:12px;color:var(--mut);margin:4px 0 5px}
+button{width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--tx);font:inherit;cursor:pointer;margin-top:6px}
+button.p{background:var(--acc);border-color:var(--acc);color:#141414;font-weight:600}button:disabled{opacity:.5}
+.msg{min-height:18px;font-size:12.5px;margin-top:8px}.err{color:var(--err)}.ok{color:var(--ok)}
+.hide{display:none}.shake{animation:s .3s}@keyframes s{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+</style></head><body><div class="w"><div class="c" id="c">
+<div class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+<div id="unlock"><h2 id="un">Locked</h2><p>Enter your PIN to unlock</p>
+  <form id="uf"><input id="upin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN"><button class="p" type="submit">Unlock</button></form>
+  <div class="msg err" id="umsg"></div></div>
+<div id="set" class="hide"><h2>PIN lock</h2><p id="sp">Protect this app with a PIN. Lock any time with Ctrl+Shift+L.</p>
+  <form id="sf"><label>New PIN (4+ digits or characters)</label><input id="p1" type="password" autocomplete="off">
+  <label>Repeat PIN</label><input id="p2" type="password" autocomplete="off">
+  <label>Lock again after unlocking</label><select id="to">
+    <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option>
+    <option value="60">1 hour</option><option value="1440">1 day</option><option value="7200">5 days</option>
+    <option value="43200">30 days</option><option value="0">Never (only at start / Ctrl+Shift+L)</option></select>
+  <button class="p" type="submit">Save</button></form>
+  <button id="rm" class="hide">Remove PIN</button><button id="cl">Close</button>
+  <div class="msg" id="smsg"></div></div>
+</div></div><script>
+const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
+let hasPin = false;
+function show(mode, has, timeout, name) {
+  hasPin = has;
+  $('unlock').classList.toggle('hide', mode !== 'unlock'); $('set').classList.toggle('hide', mode !== 'set');
+  $('un').textContent = (name || 'App') + ' is locked';
+  $('umsg').textContent = ''; $('smsg').textContent = ''; $('upin').value = $('p1').value = $('p2').value = '';
+  $('to').value = String(timeout); if (!$('to').value) $('to').value = '30';
+  $('rm').classList.toggle('hide', !has);
+  $('sp').textContent = has ? 'Change the PIN (leave empty to keep it) or the lock time.' : 'Protect this app with a PIN. Lock any time with Ctrl+Shift+L.';
+  setTimeout(() => (mode === 'unlock' ? $('upin') : $('p1')).focus(), 50);
+}
+function bad(n) {
+  const c = $('c'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake');
+  $('upin').value = ''; const wait = n >= 5 ? Math.min(30, (n - 4) * 5) : 0;
+  $('umsg').textContent = wait ? `Wrong PIN — wait ${wait}s` : 'Wrong PIN';
+  if (wait) { $('upin').disabled = true; setTimeout(() => { $('upin').disabled = false; $('upin').focus(); $('umsg').textContent = ''; }, wait * 1000); }
+  else $('upin').focus();
+}
+function saved() { $('smsg').className = 'msg ok'; $('smsg').textContent = '✔ Saved'; setTimeout(() => send('l_close'), 700); }
+$('uf').onsubmit = e => { e.preventDefault(); const v = $('upin').value.trim(); if (v) send('unlock:' + v); };
+$('sf').onsubmit = e => {
+  e.preventDefault(); const a = $('p1').value.trim(), b = $('p2').value.trim(); $('smsg').className = 'msg err';
+  if (!a && !hasPin) return $('smsg').textContent = 'Enter a PIN';
+  if (a && a.length < 4) return $('smsg').textContent = 'At least 4 characters';
+  if (a !== b) return $('smsg').textContent = 'PINs do not match';
+  send('setpin:' + JSON.stringify({ pin: a, timeout: parseInt($('to').value) }));
+};
+$('rm').onclick = () => send('removepin');
+$('cl').onclick = () => send('l_close');
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('set').classList.contains('hide')) send('l_close'); });
+send('l_ready');
+</script></body></html>"##;
+
 fn layout(window: &Window, tabs: &[Tab], bar: &Option<WebView>, top: f64) {
     let (w, h) = win_size(window);
     if let Some(b) = bar {
@@ -1925,7 +2158,9 @@ fn render(
             *last = js;
         }
     }
-    if let Some(t) = tabs.get(active) {
+    if LOCKED.load(std::sync::atomic::Ordering::Relaxed) {
+        window.set_title(&cfg.name);
+    } else if let Some(t) = tabs.get(active) {
         window.set_title(if t.title.is_empty() {
             &cfg.name
         } else {
@@ -1936,6 +2171,8 @@ fn render(
 
 /// Last toolbar state sent to the bar (cleared when the bar (re)loads).
 static BAR_LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// PIN lock active: the window title must not show the page title.
+static LOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SESSION_LAST: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 
 fn save_session(file: &Path, cfg: &AppConfig, tabs: &[Tab], active: usize) {

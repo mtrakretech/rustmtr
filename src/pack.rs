@@ -37,6 +37,9 @@ OPTIONS:
         --multi-instance         Allow more than one window/process
         --no-context-menu        Disable right-click menu
         --devtools               Enable DevTools (Ctrl+Shift+I)
+        --center                 Always open centred on the screen
+        --pin <PIN>              Lock the app with a PIN (Ctrl+Shift+L locks it)
+        --lock-timeout <MIN>     Lock again N minutes after unlocking (0 = never, default 30)
     -e, --extension <LINK|ID>    Chrome Web Store link/id or local path (repeatable)
         --portable               Keep login data next to the exe (copy = carry login)
         --cli                    Text-mode interactive packer (no GUI)
@@ -108,6 +111,13 @@ pub fn cli() -> Result<(), String> {
             "--multi-instance" => cfg.single_instance = false,
             "--no-context-menu" => cfg.disable_context_menu = true,
             "--devtools" => cfg.devtools = true,
+            "--center" => cfg.center = true,
+            "--pin" => cfg.lock_pin = Some(crate::config::pin_hash(&val(&a)?)),
+            "--lock-timeout" => {
+                cfg.lock_timeout = val(&a)?
+                    .parse()
+                    .map_err(|_| "bad --lock-timeout (minutes)")?
+            }
             "-e" | "--extension" => cfg.extensions.push(val(&a)?),
             "--portable" => cfg.portable = true,
             "--not-portable" => cfg.portable = false,

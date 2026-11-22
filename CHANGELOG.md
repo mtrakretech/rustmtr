@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.0 — 2026-11-22
+- **PIN lock**: protect an app with a PIN (manager "PIN lock" box, `--pin`, or ⋮ → PIN lock…). The page is hidden
+  (window title too) until the PIN is entered. Lock any time with `Ctrl+Shift+L` or the 🔒 button. Locks again after
+  5 min / 10 min / 30 min / 1 h / 1 day / 5 days / 30 days or never (`"lock_timeout"` minutes). Wrong PINs slow down.
+- **Start in the centre** option (`"center": true`, `--center`)
+- Toolbar icons redrawn as crisp, centred SVG icons
+- Click the current tab's title to edit its address, like a browser address bar
+- Manager: removed the orange marker on the selected page
+
 ## v0.7.0 — 2026-11-22
 - **Floating toolbar** (new default, `"toolbar_style": "hover"`): move the mouse to the top edge and a
   compact control pill appears — ← → ⟳ address, tabs, zoom − % +, extensions, 📌 pin, ⛶ fullscreen,

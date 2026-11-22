@@ -16,7 +16,7 @@ aside{width:15rem;background:var(--side);border-right:1px solid var(--line);disp
 .nav{display:flex;flex-direction:column;gap:.2rem}
 .nav a{display:flex;align-items:center;gap:.7rem;padding:.6rem .8rem;border-radius:.6rem;color:var(--mut);cursor:pointer;user-select:none}
 .nav a .ni{width:1.3rem;text-align:center}
-.nav a:hover{background:var(--card);color:var(--text)}.nav a.on{background:var(--card2);color:var(--text);box-shadow:inset 3px 0 0 var(--acc)}
+.nav a:hover{background:var(--card);color:var(--text)}.nav a.on{background:var(--card2);color:var(--text)}
 .nav .count{margin-left:auto;font-size:.72rem;background:var(--line);border-radius:1rem;padding:0 .5rem}
 .folder{margin-top:auto;padding:.5rem;font-size:.8rem;color:var(--mut)}
 .folder .fr{display:flex;gap:.35rem;margin-top:.35rem}
@@ -32,7 +32,7 @@ h2{font-size:1rem;margin:0 0 .2rem}.hint{color:var(--mut);font-size:.82rem;margi
 .card{background:var(--card);border:1px solid var(--line);border-radius:.9rem;padding:1.1rem 1.2rem;margin-bottom:1rem}
 .step{display:inline-grid;place-items:center;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--acc);color:#141414;font-weight:700;font-size:.8rem;margin-right:.5rem}
 label.l{display:block;font-size:.8rem;color:var(--mut);margin:0 0 .35rem}
-input[type=text],input[type=number],textarea{width:100%;background:var(--field);border:1px solid var(--line);color:var(--text);border-radius:.6rem;padding:.6rem .75rem;font:inherit;outline:none}
+input[type=text],input[type=number],textarea,select{width:100%;background:var(--field);border:1px solid var(--line);color:var(--text);border-radius:.6rem;padding:.6rem .75rem;font:inherit;outline:none}
 input:focus,textarea:focus{border-color:var(--acc)}
 textarea{min-height:4.5rem;resize:vertical;font-family:Consolas,monospace;font-size:.82rem}
 button{font:inherit;font-size:.9rem;border:1px solid var(--line2);border-radius:.6rem;padding:.5rem .9rem;cursor:pointer;background:var(--card2);color:var(--text);white-space:nowrap;display:inline-flex;align-items:center;gap:.4rem}
@@ -155,6 +155,17 @@ code{background:var(--field);padding:.05rem .35rem;border-radius:.3rem;font-size
     <div>
       <div class="card"><h2><span class="step">3</span>Options</h2><p class="hint">All of these can be changed later in the app's settings json.</p>
         <div class="opts" id="optsbox"></div>
+        <div class="card" style="background:#0f1217;margin:1rem 0 0;padding:.9rem">
+          <h2>🔒 PIN lock <span style="color:var(--mut);font-weight:400">(optional)</span></h2>
+          <p class="hint">Ask for a PIN when the app opens. Lock any time with Ctrl+Shift+L or the 🔒 button.</p>
+          <div class="row3" style="grid-template-columns:1fr 1fr">
+            <div><label class="l">PIN (4+ characters)</label><input id="lock_pin" type="text" autocomplete="off" placeholder="no lock"></div>
+            <div><label class="l">Lock again after unlocking</label><select id="lock_timeout">
+              <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30" selected>30 minutes</option>
+              <option value="60">1 hour</option><option value="1440">1 day</option><option value="7200">5 days</option>
+              <option value="43200">30 days</option><option value="0">Never</option></select></div>
+          </div>
+        </div>
         <details style="margin-top:1rem"><summary>Advanced — size, zoom, tabs, user agent, CSS</summary>
           <label class="l">Extra tabs opened on first launch (one link per line)</label>
           <textarea id="tab_urls" style="min-height:3rem"></textarea>
@@ -286,6 +297,7 @@ const OPTS = [
   ['single_instance', 'Single instance', 'Opening it again shows the window', true],
   ['external_links', 'Other sites in browser', 'Links to other websites open in your browser', true],
   ['maximized', 'Start maximized', '', false],
+  ['center', 'Start in the centre', 'Opens centred on the screen every time', false],
   ['always_on_top', 'Pinned on top', 'Toggle later with 📌', false],
   ['start_hidden', 'Start hidden in tray', 'Good with “Start with Windows”', false],
   ['devtools', 'DevTools', 'Ctrl+Shift+I', false],
@@ -318,11 +330,14 @@ function req(bulk) {
   b.extensions = [...[...picked].map(id => 'https://chromewebstore.google.com/detail/' + id), ...$('extensions').value.split('\n')].filter(x => x.trim()).join('\n');
   ['width','height'].forEach(k => b[k] = parseInt($(k).value) || 0);
   b.zoom = parseFloat($('zoom').value) || 1;
+  b.lock_pin = bulk ? '' : $('lock_pin').value.trim();
+  b.lock_timeout = parseInt($('lock_timeout').value) || 0;
   OPTS.forEach(([id]) => b[id] = $(id).checked);
   return b;
 }
 let target = 'status';
-$('go').onclick = () => { if (!$('url').value.trim()) { $('url').focus(); return toast('✖ Enter a website link first'); } target = 'status'; busy(true); send(req(null)); };
+$('go').onclick = () => { if (!$('url').value.trim()) { $('url').focus(); return toast('✖ Enter a website link first'); }
+  if ($('lock_pin').value.trim() && $('lock_pin').value.trim().length < 4) { $('lock_pin').focus(); return toast('✖ PIN needs at least 4 characters'); } target = 'status'; busy(true); send(req(null)); };
 $('gobulk').onclick = () => { if (!$('bulk').value.trim()) return toast('✖ Add at least one line'); target = 'status2'; busy(true); send(req($('bulk').value)); };
 function busy(on) { $('go').disabled = $('gobulk').disabled = on; $('go').textContent = on ? '⏳ Creating… (downloading icon / extensions)' : '⚡ Create app'; $('gobulk').textContent = on ? '⏳ Creating…' : '⚡ Create all apps'; if (on) { $(target).className = 'status'; } }
 function onDone(paths, ms, errs) {

@@ -60,6 +60,12 @@ pub struct AppConfig {
     pub toolbar_scale: f64,
     /// "hover": floating controls that appear at the top edge (default), "bar": fixed top bar.
     pub toolbar_style: String,
+    /// Open the window centred on the screen every launch (size is still remembered).
+    pub center: bool,
+    /// PIN lock: sha256 of the PIN (see `pin_hash`). None = no lock.
+    pub lock_pin: Option<String>,
+    /// Lock again this many minutes after unlocking. 0 = never (only on start / Ctrl+Shift+L).
+    pub lock_timeout: u64,
     /// PNG bytes of the window/tray icon (embedded only, never written to the JSON).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_png: Option<Vec<u8>>,
@@ -101,6 +107,9 @@ impl Default for AppConfig {
             restore_tabs: true,
             toolbar_scale: 1.0,
             toolbar_style: "hover".into(),
+            center: false,
+            lock_pin: None,
+            lock_timeout: 30,
             icon_png: None,
         }
     }
@@ -131,6 +140,15 @@ impl AppConfig {
             .join("rustpake")
             .join(safe)
     }
+}
+
+/// Stored form of a lock PIN (never the PIN itself).
+pub fn pin_hash(pin: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("rustpake-pin:{}", pin.trim()).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Split an exe's bytes into (program, Option<payload json>).
