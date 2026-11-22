@@ -9,7 +9,7 @@
 .card h2{font-size:14px;margin:0 0 2px;display:flex;align-items:center;gap:8px}.card p.d{margin:0 0 12px;color:var(--mut);font-size:12.5px}
 .row{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
 .row .t{flex:1;min-width:0}.row .t b{font-weight:600;display:block}.row .t span{color:var(--mut);font-size:12px}
-.sw{position:relative;width:38px;height:22px;flex:none}.sw input{opacity:0;width:0;height:0}
+.sw{position:relative;width:38px;height:22px;flex:none;cursor:pointer}.sw input{opacity:0;width:0;height:0}
 .sw i{position:absolute;inset:0;border-radius:11px;background:var(--line);transition:.15s;cursor:pointer}
 .sw i:before{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
 .sw input:checked+i{background:var(--acc)}.sw input:checked+i:before{transform:translateX(16px)}
@@ -54,6 +54,7 @@ button.dz{color:var(--err)}
     <label class="l">New tab page (＋)</label><input type="text" id="new_tab_url" placeholder="(the app's start page)">
   </div>
   <div class="card"><h2>🌐 Pages</h2><p class="d">How websites open and display.</p>
+    <div class="row"><div class="t"><b>Open links in new tabs</b><span>Links that open a new window open as a tab in this app (off = same tab)</span></div><label class="sw"><input type="checkbox" id="tabs"><i></i></label></div>
     <div class="row"><div class="t"><b>Other sites in your browser</b><span>Links to other websites open outside</span></div><label class="sw"><input type="checkbox" id="external_links"><i></i></label></div>
     <div class="row"><div class="t"><b>Disable right-click menu</b></div><label class="sw"><input type="checkbox" id="disable_context_menu"><i></i></label></div>
     <div class="row"><div class="t"><b>DevTools</b><span>Ctrl+Shift+I</span></div><label class="sw"><input type="checkbox" id="devtools"><i></i></label></div>
@@ -65,7 +66,7 @@ button.dz{color:var(--err)}
   <button id="save">Save</button><button class="p" id="saver">Save &amp; restart</button></div>
 <script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
-const BOOLS = ['center','maximized','always_on_top','tray','start_hidden','autostart','toolbar','restore_tabs','multi_account','external_links','disable_context_menu','devtools'];
+const BOOLS = ['tabs', 'center','maximized','always_on_top','tray','start_hidden','autostart','toolbar','restore_tabs','multi_account','external_links','disable_context_menu','devtools'];
 const SELS = ['toolbar_style','toolbar_scale','zoom','lock_timeout'];
 let hasPin = false;
 function pick(sel, v) { const o = [...sel.options].find(o => Math.abs(parseFloat(o.value) - parseFloat(v)) < 1e-6 || o.value === String(v)); if (o) sel.value = o.value; else { const n = new Option(String(v), String(v)); sel.add(n); sel.value = n.value; } }

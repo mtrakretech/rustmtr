@@ -1,6 +1,6 @@
 [package]
 name = "rustpake"
-version = "0.10.0"
+version = "0.10.1"
 edition = "2021"
 description = "Turn any URL into a tiny, fast Windows desktop app (Rust + WebView2)"
 license = "MIT"

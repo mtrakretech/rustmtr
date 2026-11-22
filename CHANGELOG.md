@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.10.1 — 2026-11-22
+- Settings → Pages: **Open links in new tabs** switch (off = links that open a new window load in the same tab)
+- Toolbar: hand cursor on the tab close ✕, tabs and buttons (text cursor only on the current tab's title)
+- Address editor closes when you click anywhere outside it (in the toolbar or in the page)
+
 ## v0.10.0 — 2026-11-22
 - **Settings inside every app** (⋮ → Settings…, `Ctrl+,`): set, change or remove the PIN (the current PIN is required),
   auto-lock time, start centred / maximized / hidden, pin on top, hide to tray, start with Windows, toolbar on/off,

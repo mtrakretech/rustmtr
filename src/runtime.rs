@@ -453,7 +453,7 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 .b.off img{filter:grayscale(1);opacity:.4}
 .b svg{display:block}
 .acc{flex:none;min-width:15px;height:15px;padding:0 3px;border-radius:8px;color:#fff;font-size:10px;line-height:15px;text-align:center;font-weight:700}.b.done{color:#3fb950}
-.tab.on{cursor:text}
+.tab,.b,.x,.zv,.tabs .b{cursor:pointer}.tab.on span{cursor:text}
 .sep{width:1px;height:18px;background:var(--hov);margin:0 2px}
 .tabs .b{flex:none}
 .zm{display:flex;align-items:center;gap:1px}.b.s{width:22px;font-size:15px}
@@ -529,6 +529,9 @@ function edit(mode) {
   $('ablk').classList.toggle('sec', /^https:/i.test($('abin').value));
   $('abin').focus(); $('abin').select();
 }
+// Click anywhere outside the address field (or into the page) → cancel editing.
+document.addEventListener('mousedown', e => { if (editing() && !e.target.closest('#ab')) stopEdit(); }, true);
+window.addEventListener('blur', () => { if (editing()) { stopEdit(); if (hoverMode) send('unhover'); } });
 function stopEdit() { const was = document.querySelector('.bar').classList.contains('editing'); document.querySelector('.bar').classList.remove('editing'); if (was) send('focustab'); }
 // Same shortcuts as in the page, for when the toolbar has keyboard focus.
 document.addEventListener('keydown', e => {
