@@ -37,9 +37,9 @@ jobs:
       - name: Embed the rustpake icon
         shell: pwsh
         run: |
-          & targeteleaseustpake.exe --brand targeteleaseustpake-branded.exe
+          & target/release/rustpake.exe --brand target/release/rustpake-branded.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          Move-Item -Force targeteleaseustpake-branded.exe targeteleaseustpake.exe
+          Move-Item -Force target/release/rustpake-branded.exe target/release/rustpake.exe
 
       - name: No VC++ runtime dependency (runs on a clean PC)
         shell: pwsh
