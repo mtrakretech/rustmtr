@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.0.0 — 2026-11-22
+- **Downloads for sharing**: `rustpake-setup.msi` (per-user install, Start menu + desktop shortcut, no admin),
+  `rustpake-portable.zip` (apps live next to the exe) and the plain `rustpake.exe`
+- **Smart default apps folder**: `C:\mtrrust` if it exists, the portable folder, else `<user folder>ustpake` —
+  works on PCs without a C: data drive; the manager remembers the folder you pick
+- PIN lock screen: the 👁 button now shows / hides the PIN (Edge's own reveal icon is hidden)
+- ⧉ Copy link works (native clipboard) and shows "Link copied"
+- F11: a "Press F11 or Esc to exit full screen" hint, shown below the floating toolbar
+- Floating toolbar grows with the number of tabs; tabs are wider and a bit shorter; the tab strip scrolls with the
+  mouse wheel and keeps the active tab in view
+- ⋮ menu always opens below the floating toolbar
+- README rewritten
+
 ## v0.11.0 — 2026-11-22
 - **Manager: Close and Force stop** for running apps (Force stop ends the app and all its WebView2 processes)
 - **Manager: live usage per app** — RAM (app + WebView2 processes), GPU % and video memory, disk (folder / data),

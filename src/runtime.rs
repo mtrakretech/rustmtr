@@ -38,7 +38,9 @@ fn hover_mode() -> bool {
 
 /// Where the floating toolbar sits: centred near the top.
 fn pill_rect(w: f64) -> Rect {
-    let pw = (w - 16.0).min(980.0 * ui_scale()).max(200.0);
+    // Grows with the number of tabs (up to the window width) so tab titles stay readable.
+    let n = TAB_COUNT.load(std::sync::atomic::Ordering::Relaxed).max(1) as f64;
+    let pw = (w - 16.0).min((720.0 + 170.0 * n) * ui_scale()).max(200.0);
     // + room for the shadow (the view is transparent around the pill)
     rect(
         ((w - pw) / 2.0).max(0.0),
@@ -298,6 +300,50 @@ fn set_autostart(name: &str, on: bool) {
     }
 }
 
+/// Put text on the Windows clipboard (CF_UNICODETEXT).
+fn set_clipboard(text: &str) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows_sys::Win32::System::Memory::{
+            GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+        };
+        const CF_UNICODETEXT: u32 = 13;
+        let w: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(std::ptr::null_mut()) != 0 {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if !opened {
+            return false;
+        }
+        EmptyClipboard();
+        let h = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2);
+        let mut ok = false;
+        if !h.is_null() {
+            let p = GlobalLock(h) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+                GlobalUnlock(h);
+                ok = !SetClipboardData(CF_UNICODETEXT, h as _).is_null();
+            }
+        }
+        CloseClipboard();
+        ok
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        false
+    }
+}
+
 /// Relaunch this exe (used after changing extensions / clearing data).
 fn restart() -> ! {
     if let Ok(exe) = std::env::current_exe() {
@@ -423,6 +469,7 @@ const TAB_CMDS: &[&str] = &[
     "exitfs",
     "quitapp",
     "minimize",
+    "copyurl",
 ];
 
 const PAGE_JS: &str = r#"
@@ -445,11 +492,26 @@ const PAGE_JS: &str = r#"
     else if (a === 'back') history.back();
     else if (a === 'forward') history.forward();
     else if (a === 'print') window.print();
-    else if (a === 'copyurl') navigator.clipboard.writeText(location.href).catch(() => {});
+    else if (a === 'copyurl') send('copyurl');
     else if (a === 'newtab') send('newtab:');
     else if (/^tab\d$/.test(a)) send('tabn:' + a.slice(3));
     else send(a);
   }, true);
+
+  // Small centred message at the top of the page (fullscreen hint, "Link copied").
+  window.__rpToast = (html, ms = 2600) => {
+    let h = document.getElementById('__rp_toast');
+    if (!h) { h = document.createElement('div'); h.id = '__rp_toast'; (document.body || document.documentElement).appendChild(h); }
+    const sh = h.shadowRoot || h.attachShadow({ mode: 'open' });
+    sh.innerHTML = `<style>.t{position:fixed;left:50%;top:72px;z-index:2147483647;transform:translate(-50%,-14px);opacity:0;
+      background:rgba(24,26,31,.92);color:#fff;font:14px "Segoe UI",system-ui,sans-serif;padding:11px 18px;border-radius:12px;
+      box-shadow:0 8px 30px rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(8px);
+      transition:opacity .22s ease,transform .3s cubic-bezier(.2,.9,.3,1.2);pointer-events:none;white-space:nowrap}
+      .t.on{opacity:1;transform:translate(-50%,0)}kbd{font:600 12px "Segoe UI",sans-serif;padding:2px 8px;margin:0 3px;border-radius:6px;
+      background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);border-bottom-width:2px}</style><div class="t">${html}</div>`;
+    const t = sh.querySelector('.t'); requestAnimationFrame(() => requestAnimationFrame(() => t.classList.add('on')));
+    clearTimeout(h._t); h._t = setTimeout(() => t.classList.remove('on'), ms);
+  };
 
   // Report title / url / favicon to the toolbar.
   let last = '';
@@ -516,7 +578,7 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 *{box-sizing:border-box}/*ZOOM*/html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font:13px "Segoe UI",system-ui,sans-serif;user-select:none}
 .bar{display:flex;align-items:center;height:100%;padding:0 6px;gap:4px}
 .tabs{display:flex;gap:3px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;align-items:center;height:100%}
-.tab{display:flex;align-items:center;gap:7px;height:30px;padding:0 6px 0 10px;border-radius:8px;min-width:60px;max-width:220px;flex:0 1 200px;cursor:default}
+.tab{display:flex;align-items:center;gap:6px;height:26px;padding:0 4px 0 9px;border-radius:7px;min-width:110px;max-width:240px;flex:1 1 200px;cursor:default}
 .tab:hover{background:var(--hov)}.tab.on{background:var(--tab);box-shadow:0 1px 2px rgba(0,0,0,.15)}
 .tab img{width:16px;height:16px;flex:none}.tab span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .x{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:var(--mut);flex:none;font-size:14px}.x:hover{background:var(--hov);color:var(--tx)}
@@ -537,7 +599,7 @@ body.hover .bar{background:var(--bg);border:1px solid var(--hov);border-radius:1
   opacity:0;transform:translateY(-110%) scale(.96);transform-origin:50% 0;
   transition:opacity .16s ease,transform .2s cubic-bezier(.4,0,1,1)}
 body.hover.in .bar{opacity:1;transform:none;transition:opacity .18s ease,transform .26s cubic-bezier(.2,.9,.25,1.15)}
-body.hover .tab{height:28px}
+body.hover .tab{height:26px}
 .ab{display:none;flex:1;align-items:center;min-width:0;height:30px;padding:0 3px 0 10px;gap:2px;border-radius:9px;
   background:var(--tab);border:1px solid var(--hov);box-shadow:0 0 0 3px rgba(127,127,127,.12)}
 .bar.editing .tabs{display:none}.bar.editing .ab{display:flex}
@@ -570,6 +632,10 @@ const host = u => { try { return new URL(u).hostname; } catch { return ''; } };
 let newTab = '', cur = '', appIcon = '', hoverMode = false;
 function setZoom(z) { $('zval').textContent = Math.round(z * 100) + '%'; }
 const accColor = n => ['#e5534b','#3b82f6','#16a34a','#a855f7','#d97706','#0891b2','#db2777'][(n - 1) % 7];
+function copied() { const c = $('copy'); c.classList.add('done'); c.title = 'Copied!'; setTimeout(() => { c.classList.remove('done'); c.title = 'Copy page link'; }, 1400); }
+// Many tabs: the tab strip scrolls sideways with the mouse wheel; the active tab stays in view.
+$('tabs').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { $('tabs').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+new MutationObserver(() => { const t = document.querySelector('.tab.on'); if (t) t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }).observe($('tabs'), { childList: true });
 function setHover(h) { hoverMode = h; document.body.classList.toggle('hover', h); document.documentElement.classList.toggle('hover', h); }
 // Floating toolbar intro / outro animation (the window hides the view after the outro).
 function intro() { if (document.body.classList.contains('in')) return; void document.body.offsetWidth; requestAnimationFrame(() => document.body.classList.add('in')); }
@@ -622,7 +688,7 @@ document.addEventListener('keydown', e => {
   if (!a || (inField && !['newtab', 'closetab', 'address', 'reopentab'].includes(a))) return;
   e.preventDefault();
   if (a === 'address') edit('url');
-  else if (a === 'copyurl') navigator.clipboard.writeText(cur).catch(() => {});
+  else if (a === 'copyurl') send('copyurl');
   else if (a === 'newtab') send('newtab:');
   else if (/^tab\d$/.test(a)) send('tabn:' + a.slice(3));
   else send(a);
@@ -673,7 +739,7 @@ document.addEventListener('mousedown', e => {
   else if (e.target.closest('#zout')) send('zoom_out');
   else if (e.target.closest('#zval')) send('zoom_reset');
   else if (e.target.closest('#fs')) send('fullscreen');
-  else if (e.target.closest('#copy')) { navigator.clipboard.writeText(cur).then(() => { const c = $('copy'); c.classList.add('done'); c.title = 'Copied!'; setTimeout(() => { c.classList.remove('done'); c.title = 'Copy page link'; }, 1200); }).catch(() => {}); }
+  else if (e.target.closest('#copy')) send('copyurl');
   else if (e.target.closest('#lockb')) send('lock');
   else if (e.target.closest('#open')) { if (/^https?:/.test(cur)) send('external:' + cur); }
   else if (e.target.closest('#back')) send('back');
@@ -1567,6 +1633,17 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 layout(&window, &tabs, &bar, bar_h(fullscreen));
                             }
                             "quitapp" => todo.push(Action::Quit),
+                            "copyurl" => {
+                                if let Some(t) = tabs.get(active) {
+                                    let ok = set_clipboard(&t.url);
+                                    if let Some(b) = &bar {
+                                        let _ = b.evaluate_script(if ok { "copied()" } else { "" });
+                                    }
+                                    if ok {
+                                        let _ = t.view.evaluate_script("window.__rpToast && __rpToast('Link copied')");
+                                    }
+                                }
+                            }
                             "minimize" => {
                                 if cfg.tray {
                                     window.set_visible(false);
@@ -1854,7 +1931,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     // Right edge of the menu under the right edge of the ⋮ button (menu ≈ 320 px wide).
                                     let mw = 320.0;
                                     let x = (bx + fx.clamp(0.0, 1.0) * bw - mw).clamp(0.0, (w - mw).max(0.0));
-                                    let y = by + fy.clamp(0.0, 1.0) * bh + 2.0;
+                                    // just under the toolbar (the floating pill's view has ~8 px of shadow below it)
+                                    let _ = fy;
+                                    let y = by + bh + 2.0;
                                     unsafe {
                                         menu.show_context_menu_for_hwnd(window.hwnd() as _, Some(LogicalPosition::new(x, y).into()));
                                     }
@@ -1868,6 +1947,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     None
                                 });
                                 layout(&window, &tabs, &bar, bar_h(fullscreen));
+                                if fullscreen {
+                                    if let Some(t) = tabs.get(active) {
+                                        let _ = t.view.evaluate_script(
+                                            "window.__rpToast && __rpToast('Press <kbd>F11</kbd> or <kbd>Esc</kbd> to exit full screen', 3500)",
+                                        );
+                                    }
+                                }
                             }
                             "zoom_in" | "zoom_out" | "zoom_reset" => {
                                 zoom = match cmd {
@@ -2426,6 +2512,10 @@ const LOCK_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><st
 h2{margin:0 0 4px;font-size:18px}p{margin:0 0 18px;color:var(--mut);font-size:13px}
 input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--tx);font:inherit;outline:none;margin-bottom:10px;text-align:center;letter-spacing:.2em}
 select{letter-spacing:0;text-align:left}input:focus,select:focus{border-color:var(--acc)}
+input::-ms-reveal,input::-ms-clear{display:none}
+.pw{position:relative}.pw input{padding-right:44px;padding-left:44px}
+.eye{position:absolute;right:6px;top:5px;width:34px;height:32px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--mut);display:grid;place-items:center;cursor:pointer}
+.eye:hover{background:var(--card);color:var(--tx)}
 label{display:block;text-align:left;font-size:12px;color:var(--mut);margin:4px 0 5px}
 button{width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--tx);font:inherit;cursor:pointer;margin-top:6px}
 button.p{background:var(--acc);border-color:var(--acc);color:#141414;font-weight:600}button:disabled{opacity:.5}
@@ -2434,7 +2524,7 @@ button.p{background:var(--acc);border-color:var(--acc);color:#141414;font-weight
 </style></head><body><div class="w"><div class="c" id="c">
 <div class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
 <div id="unlock"><h2 id="un">Locked</h2><p>Enter your PIN to unlock</p>
-  <form id="uf"><input id="upin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN"><button class="p" type="submit">Unlock</button></form>
+  <form id="uf"><div class="pw"><input id="upin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN"><button type="button" class="eye" id="ueye" title="Show PIN"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div><button class="p" type="submit">Unlock</button></form>
   <div class="msg err" id="umsg"></div></div>
 <div id="set" class="hide"><h2>PIN lock</h2><p id="sp">Protect this app with a PIN. Lock any time with Ctrl+Shift+L.</p>
   <form id="sf"><label>New PIN (4+ digits or characters)</label><input id="p1" type="password" autocomplete="off">
@@ -2467,6 +2557,12 @@ function bad(n) {
   else $('upin').focus();
 }
 function saved() { $('smsg').className = 'msg ok'; $('smsg').textContent = '✔ Saved'; setTimeout(() => send('l_close'), 700); }
+$('ueye').onclick = () => {
+  const i = $('upin'), show = i.type === 'password';
+  i.type = show ? 'text' : 'password';
+  $('ueye').innerHTML = show ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  $('ueye').title = show ? 'Hide PIN' : 'Show PIN'; i.focus();
+};
 $('uf').onsubmit = e => { e.preventDefault(); const v = $('upin').value.trim(); if (v) send('unlock:' + v); };
 $('sf').onsubmit = e => {
   e.preventDefault(); const a = $('p1').value.trim(), b = $('p2').value.trim(); $('smsg').className = 'msg err';
@@ -2514,6 +2610,13 @@ fn render(
     pinned: bool,
     exts: &[ExtInfo],
 ) {
+    if TAB_COUNT.swap(tabs.len(), std::sync::atomic::Ordering::Relaxed) != tabs.len()
+        && hover_mode()
+    {
+        if let Some(b) = bar {
+            let _ = b.set_bounds(pill_rect(win_size(window).0));
+        }
+    }
     if let Some(b) = bar {
         let st = serde_json::json!({
             "tabs_enabled": cfg.tabs,
@@ -2543,6 +2646,7 @@ fn render(
     }
 }
 
+static TAB_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 /// Last toolbar state sent to the bar (cleared when the bar (re)loads).
 static BAR_LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 /// PIN lock active: the window title must not show the page title.

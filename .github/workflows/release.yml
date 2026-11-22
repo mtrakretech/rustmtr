@@ -135,11 +135,26 @@ jobs:
           Compress-Archive -Path "dist\$env:APP_NAME" -DestinationPath "dist\$env:APP_NAME.zip" -Force
           Get-ChildItem dist | Format-Table Name, Length
 
+      - name: Build MSI installer and portable zip
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          dotnet tool install --global wix --version 5.0.2
+          wix build installer/rustpake.wxs -arch x64 -d Version=$ver -d Exe=dist/rustpake.exe -o dist/rustpake-setup.msi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Force dist/portable | Out-Null
+          Copy-Item dist/rustpake.exe dist/portable/
+          Copy-Item installer/PORTABLE.txt dist/portable/README.txt
+          Set-Content dist/portable/rustpake.portable 'Apps are created next to rustpake.exe while this file exists.'
+          Compress-Archive -Path dist/portable/* -DestinationPath dist/rustpake-portable.zip -Force
+          Get-ChildItem dist | Format-Table Name, Length
+
       - uses: actions/upload-artifact@v4
         with:
           name: rustpake-windows
           path: |
             dist/rustpake.exe
+            dist/rustpake-setup.msi
             dist/*.zip
 
       - name: Publish GitHub release
@@ -148,5 +163,6 @@ jobs:
         with:
           files: |
             dist/rustpake.exe
+            dist/rustpake-setup.msi
             dist/*.zip
           generate_release_notes: true

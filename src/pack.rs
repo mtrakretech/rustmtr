@@ -11,7 +11,8 @@ USAGE:
 OPTIONS:
     -n, --name <NAME>            App name (default: derived from the domain)
     -i, --icon <FILE>            Icon file (.png/.ico/.jpg/.webp). Default: site favicon
-    -o, --out <DIR>              Root folder (default: C:\mtrrust). App goes in <DIR>\<Name>\
+    -o, --out <DIR>              Apps folder (default: C:\mtrrust if it exists, else <user folder>\rustpake).
+                                 App goes in <DIR>\<Name>\
         --bulk <FILE>            Create many apps; each line: Name | URL | ext-link ext-link…
         --shortcut               Also create a desktop shortcut
         --no-tabs                Single page, no tabs
@@ -292,15 +293,38 @@ pub fn build(
     Ok(target)
 }
 
-/// Default root for apps: C:\mtrrust on Windows, ~/mtrrust elsewhere.
+/// Default root for apps (works on any PC, whatever its drive letters):
+/// 1. `C:\mtrrust` if it already exists (earlier versions), 2. the folder rustpake.exe runs from
+/// if it already holds apps (portable use), 3. `<user folder>\rustpake`.
 pub fn default_root() -> PathBuf {
-    if cfg!(windows) {
-        PathBuf::from(r"C:\mtrrust")
-    } else {
-        dirs::home_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("mtrrust")
+    let legacy = PathBuf::from(r"C:\mtrrust");
+    if cfg!(windows) && legacy.is_dir() {
+        return legacy;
     }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+    {
+        // portable zip ships a `rustpake.portable` marker: keep everything next to the exe
+        let has_apps = dir.join("rustpake.portable").is_file()
+            || dir.join("_extensions").is_dir()
+            || std::fs::read_dir(&dir)
+                .map(|rd| {
+                    rd.flatten().any(|e| {
+                        let n = e.file_name().to_string_lossy().to_string();
+                        e.path().join(format!("{n}.exe")).is_file()
+                            && e.path().join("data").is_dir()
+                    })
+                })
+                .unwrap_or(false);
+        if has_apps {
+            return dir;
+        }
+    }
+    dirs::home_dir()
+        .or_else(dirs::document_dir)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("rustpake")
 }
 
 /// One app per line: `Name | URL | ext-link ext-link …` (name and extensions optional;

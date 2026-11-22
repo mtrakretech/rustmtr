@@ -252,7 +252,8 @@ document.addEventListener('click', e => { const g = e.target.closest('[data-go]'
 let tt; function toast(m) { const t = $('toast'); t.textContent = m; t.className = 'show'; t.style.borderColor = m.startsWith('✖') ? 'var(--err)' : m.startsWith('✔') ? '#2f6b3c' : ''; clearTimeout(tt); tt = setTimeout(() => t.className = '', m.length > 80 ? 7000 : 3500); }
 
 // ---------- apps folder ----------
-function setRoot(v) { $('out').value = v; $('out2').value = v; $('outshow').textContent = v; lastApps = ''; refreshApps(); refreshExts(); }
+function setRoot(v) { $('out').value = v; $('out2').value = v; $('outshow').textContent = v; try { localStorage.setItem('rp_root', v); } catch {} lastApps = ''; refreshApps(); refreshExts(); }
+try { const r = localStorage.getItem('rp_root'); if (r && r !== $('out').value) { $('out').value = r; $('out2').value = r; } } catch {}
 function onFolder(f) { setRoot(f); toast('✔ Apps folder: ' + f); }
 document.querySelectorAll('.browse').forEach(b => b.onclick = () => { toast('Choose a folder…'); send({cmd:'browse_folder', current: root()}); });
 $('out').onchange = () => setRoot($('out').value.trim());

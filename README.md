@@ -9,40 +9,53 @@ rustpake https://web.telegram.org/a/ --name Telegram --tray
 
 ## Download
 
-Grab `rustpake.exe` (the packer) and a ready-made `Telegram.exe` from the
-**[latest release](https://github.com/mtrakretech/rustmtr/releases/latest)**.
+From the **[latest release](https://github.com/mtrakretech/rustmtr/releases/latest)** pick one:
 
-## Quick start (Windows)
+| File | For |
+|---|---|
+| **`rustpake-setup.msi`** | Normal install: Start menu + desktop shortcut, uninstall from Settings → Apps. No admin rights needed (installs for the current user). |
+| **`rustpake-portable.zip`** | Unzip anywhere (USB stick, `D:\`, …) and run `rustpake.exe`. Apps are created next to it. |
+| **`rustpake.exe`** | The single exe on its own. |
+
+Needs Windows 10/11 with Microsoft Edge WebView2 (built into Windows 11 and most Windows 10 PCs). Nothing else.
+
+**Where apps go:** `C:\mtrrust` if that folder already exists, the portable folder when using the zip, otherwise
+`C:\Users\<you>\rustpake` — so it works on any PC whatever its drive letters. Change it any time with the 📂 button
+(the manager remembers your choice).
+
+## The manager (double-click `rustpake.exe`)
+
+- **📦 My apps** — every app with **Running / Stopped**, live **RAM**, **GPU** (+ video memory), **disk** and
+  **extension data** use. ▶ Launch / Show · ⏹ Close · ✖ Force stop (ends all its processes) · ⬆ Update (keeps login) ·
+  ⚙ Settings · 📁 Folder · 🔗 Shortcut · 🗑 Delete — with clear confirm dialogs.
+- **➕ New app** — URL + presets, icon (the site's own transparent icon automatically), extensions, options:
+  tray, tabs, toolbar, start centred / maximized, pinned, multiple accounts, **PIN lock** + auto-lock time …
+- **📚 Bulk create** — `Name | URL | extensions`, one per line.
+- **🧩 Extensions** — a shared library: add a Chrome Web Store link once, switch it on per app.
+
+## Inside every app
+
+- **Floating toolbar** — move the mouse to the top edge: ← → ⟳, tabs, zoom, extensions, 📌 pin, ⛶ fullscreen,
+  ⧉ copy link, ↗ open in browser, 🔒 lock, ⋮ menu. Click the current tab to edit its address
+  (`"toolbar_style": "bar"` for a fixed bar).
+- **Tabs** — many tabs with mouse-wheel scrolling; reopen closed tabs with Ctrl+Shift+T.
+- **Multiple accounts** — 👤+ / Ctrl+Shift+N opens a tab with its own separate login (numbered badge), even for the
+  same site. Restored after a restart.
+- **PIN lock** — the page stays hidden until the PIN is entered; Ctrl+Shift+L locks; locks again after
+  5 min … 30 days, or never.
+- **Settings** (⋮ → Settings…, Ctrl+,) — PIN, window, toolbar, tabs, pages, zoom, user agent and **every keyboard
+  shortcut** (click one and press the new keys).
+- **Chrome shortcuts** — Ctrl+T/W, Ctrl+Tab, Ctrl+1…9, Ctrl+L, F5/Ctrl+R, Ctrl+Shift+R, Alt+←/→, F11 (Esc leaves),
+  Ctrl+±/0, Ctrl+P, Ctrl+F, F12 …
+- Tray, single instance, start with Windows, portable `data\` folder (copy the app folder = login included).
+
+## Command line
 
 ```powershell
-# 1. Pack any site into an .exe
-.\rustpake.exe https://web.telegram.org/a/ --name Telegram --tray
-
-# 2. Run it — log in once, stays logged in after reboot
-.\Telegram.exe
+rustpake https://web.telegram.org/a/ --name Telegram --tray --center --pin 1234 --lock-timeout 60
+rustpake --help                                   # all options
+rustpake --update C:\mtrrust\Telegram\Telegram.exe  # rebuild an app with this version, keeps login
 ```
-
-### No terminal? Use the GUI (app manager)
-
-Double-click `rustpake.exe`:
-
-- **📦 My apps**: all apps in `C:\mtrrust` with running status. ▶ Launch · ⬆ Update (rebuild with the
-  new rustpake, keeps login/settings) · ⚙ settings · 📁 folder · 🔗 shortcut · 🗑 delete · **Update all**
-- **➕ New app**: URL, presets, icon, extensions from your library, options
-- **📚 Bulk create**: `Name | URL | extensions`, one per line
-- **🧩 Extensions**: the shared library (`C:\mtrrust\_extensions`). Add a Web Store link once and
-  click an app's chip to turn it on or off for that app.
-
-### Older GUI notes
-
-**Double-click `rustpake.exe`** → a window opens:
-
-1. Paste a URL (or click a preset: Telegram, WhatsApp, ChatGPT, Claude, Gmail, YouTube)
-2. Name it, optionally click the icon box to choose your own icon
-3. Tick options (tray, maximized, always-on-top…) — *Advanced* has size, zoom, user agent, custom CSS
-4. Click **⚡ Create app** → the `.exe` lands on your Desktop → **▶ Launch** or **📁 Show in folder**
-
-Command line still works exactly the same when you pass arguments; `rustpake --cli` gives the old text prompt.
 
 ## Benchmarks (tested)
 

@@ -1,0 +1,14 @@
+rustpake — portable
+===================
+
+Turn any website into a small, fast Windows desktop app (WebView2) in about one second.
+
+Start:      double-click rustpake.exe
+Apps go:    into this same folder (one sub-folder per app), because of the file "rustpake.portable".
+            Delete that file to use your user folder (C:\Users\<you>\rustpake) instead.
+Share:      copy an app's folder to another PC — login, settings and extensions come with it.
+
+Needs:      Windows 10 or 11 with Microsoft Edge WebView2 (already part of Windows 11 and most Windows 10 PCs).
+            No installation, no admin rights, no other runtime.
+
+More:       https://github.com/mtrakretech/rustmtr
