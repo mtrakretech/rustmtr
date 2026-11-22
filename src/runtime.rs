@@ -81,6 +81,7 @@ enum UserEvent {
 }
 
 #[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 struct WindowState {
     x: i32,
     y: i32,
@@ -88,6 +89,9 @@ struct WindowState {
     height: u32,
     maximized: bool,
     zoom: f64,
+    /// `zoom` from the settings when this was saved: editing the JSON zoom overrides the
+    /// remembered Ctrl+/- zoom.
+    cfg_zoom: f64,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -269,6 +273,24 @@ fn load_icon(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((img.into_raw(), w, h))
 }
 
+/// IPC commands a tab's web page may send (everything else is toolbar / manager only).
+const TAB_CMDS: &[&str] = &[
+    "info",
+    "fullscreen",
+    "zoom_in",
+    "zoom_out",
+    "zoom_reset",
+    "devtools",
+    "pin",
+    "settings",
+    "newtab",
+    "external",
+    "address",
+    "closetab",
+    "nexttab",
+    "prevtab",
+];
+
 const PAGE_JS: &str = r#"
 (() => {
   if (window.__rustpake || window.top !== window) return; window.__rustpake = true;
@@ -407,7 +429,27 @@ function edit(mode) {
   document.querySelector('.bar').classList.add('editing');
   $('abin').focus(); $('abin').select();
 }
-function stopEdit() { document.querySelector('.bar').classList.remove('editing'); }
+function stopEdit() { const was = document.querySelector('.bar').classList.contains('editing'); document.querySelector('.bar').classList.remove('editing'); if (was) send('focustab'); }
+// Same shortcuts as in the page, for when the toolbar has keyboard focus.
+document.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('#ab') && !(e.ctrlKey && /^[tTwWlL]$/.test(e.key))) return;
+  const k = e.key, c = e.ctrlKey || e.metaKey;
+  let m = null;
+  if (k === 'F11') m = 'fullscreen';
+  else if (k === 'F5' || (c && !e.shiftKey && (k === 'r' || k === 'R'))) m = 'reload';
+  else if (c && (k === '=' || k === '+')) m = 'zoom_in';
+  else if (c && k === '-') m = 'zoom_out';
+  else if (c && k === '0') m = 'zoom_reset';
+  else if (e.altKey && k === 'ArrowLeft') m = 'back';
+  else if (e.altKey && k === 'ArrowRight') m = 'forward';
+  else if (c && e.shiftKey && (k === 'P' || k === 'p')) m = 'pin';
+  else if (c && k === ',') m = 'settings';
+  else if (c && (k === 't' || k === 'T')) m = 'newtab:';
+  else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); edit('url'); return; }
+  else if (c && (k === 'w' || k === 'W')) m = 'closetab';
+  else if (c && k === 'Tab') m = e.shiftKey ? 'prevtab' : 'nexttab';
+  if (m) { e.preventDefault(); send(m); }
+}, true);
 $('ab').onsubmit = e => {
   e.preventDefault();
   let u = $('abin').value.trim(); if (!u) return stopEdit();
@@ -540,18 +582,24 @@ fn make_tab(
             serde_json::to_string(css).unwrap_or_default()
         ));
     }
-    if let Some(js) = &c.cfg.inject_js {
-        init.push_str(&format!(
-            "\ndocument.addEventListener('DOMContentLoaded',()=>{{\n{js}\n}});"
-        ));
-    }
+    // Custom JS is a separate script: a syntax error in it must not kill the app's shortcuts.
+    let user_js = c
+        .cfg
+        .inject_js
+        .as_ref()
+        .map(|js| format!("document.addEventListener('DOMContentLoaded',()=>{{\n{js}\n}});"));
     let (p1, p2) = (c.proxy.clone(), c.proxy.clone());
     let (int1, int2) = (c.internal.clone(), c.internal.clone());
     let (ext_links, tabs) = (c.cfg.external_links, c.cfg.tabs);
     let b = base_builder(web, c)
         .with_url(url)
         .with_bounds(bounds)
-        .with_initialization_script(init)
+        .with_initialization_script(init);
+    let b = match user_js {
+        Some(js) => b.with_initialization_script(js),
+        None => b,
+    };
+    let b = b
         .with_ipc_handler(move |req| {
             let _ = p1.send_event(UserEvent::Ipc {
                 tab: Some(id),
@@ -661,8 +709,21 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    if state.zoom <= 0.0 {
-        state.zoom = cfg.zoom;
+    let cfg_zoom = if cfg.zoom > 0.0 { cfg.zoom } else { 1.0 };
+    // Older window.json files have no cfg_zoom: the settings zoom was the 1.0 default then.
+    let prev_cfg_zoom = if state.cfg_zoom > 0.0 {
+        state.cfg_zoom
+    } else {
+        1.0
+    };
+    if state.zoom <= 0.0 || (prev_cfg_zoom - cfg_zoom).abs() > 1e-6 {
+        state.zoom = cfg_zoom;
+    }
+    if (state.cfg_zoom - cfg_zoom).abs() > 1e-6 {
+        state.cfg_zoom = cfg_zoom;
+        if let Ok(b) = serde_json::to_vec(&state) {
+            let _ = std::fs::write(&state_file, b);
+        }
     }
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -1062,8 +1123,17 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     UserEvent::Ipc { tab, msg } => {
                         let (cmd, arg) = msg.split_once(':').unwrap_or((msg.as_str(), ""));
+                        // Web pages can call window.ipc too: they only get the page shortcuts
+                        // (never settings, extensions, navigation of other tabs, etc.).
+                        if tab.is_some() && !TAB_CMDS.contains(&cmd) {
+                            return;
+                        }
+                        if matches!(cmd, "newtab" | "external") && !arg.is_empty() && !is_http(arg) {
+                            return;
+                        }
                         match cmd {
                             "ready" => {
+                            BAR_LAST.lock().unwrap_or_else(|e| e.into_inner()).clear();
                             if let Some(b) = &bar {
                                 let _ = b.evaluate_script(&format!(
                                     "setAppIcon({});setNewTab({})",
@@ -1145,6 +1215,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 };
                                 activate(&tabs, active);
                                 render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                                save_session(&session_file, &cfg, &tabs, active);
                             }
                             "newtab" => {
                                 let url = if arg.is_empty() {
@@ -1185,6 +1256,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         "reload" => {
                             if let Some(t) = tabs.get(active) {
                                 let _ = t.view.reload();
+                            }
+                        }
+                        "focustab" => {
+                            if let Some(t) = tabs.get(active) {
+                                let _ = t.view.focus();
                             }
                         }
                             "ext" => todo.push(Action::ExtPopup(arg.to_string())),
@@ -1334,8 +1410,6 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Err(e) => manage_status = format!("✖ WebView2 could not load it: {e}"),
                     }
-                    let keep: Vec<Option<String>> = exts.iter().map(|e| e.rt_id.clone()).collect();
-                    let _ = keep;
                     let mut fresh = ext::list(&ext_dir, &disabled, Some(&ext_entries));
                     for f in &mut fresh {
                         if let Some(old) = exts.iter().find(|e| e.folder == f.folder) {
@@ -1720,7 +1794,13 @@ fn render(
             })).collect::<Vec<_>>(),
             "exts": exts,
         });
-        let _ = b.evaluate_script(&format!("render({st})"));
+        let js = format!("render({st})");
+        // Re-rendering the bar replaces its DOM (eats clicks) — only do it when something changed.
+        let mut last = BAR_LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != js {
+            let _ = b.evaluate_script(&js);
+            *last = js;
+        }
     }
     if let Some(t) = tabs.get(active) {
         window.set_title(if t.title.is_empty() {
@@ -1731,6 +1811,10 @@ fn render(
     }
 }
 
+/// Last toolbar state sent to the bar (cleared when the bar (re)loads).
+static BAR_LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+static SESSION_LAST: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
 fn save_session(file: &Path, cfg: &AppConfig, tabs: &[Tab], active: usize) {
     if cfg.tabs {
         let s = Session {
@@ -1738,7 +1822,10 @@ fn save_session(file: &Path, cfg: &AppConfig, tabs: &[Tab], active: usize) {
             active,
         };
         if let Ok(b) = serde_json::to_vec(&s) {
-            let _ = std::fs::write(file, b);
+            let mut last = SESSION_LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if *last != b && std::fs::write(file, &b).is_ok() {
+                *last = b;
+            }
         }
     }
 }
