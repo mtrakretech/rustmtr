@@ -38,6 +38,7 @@ OPTIONS:
         --no-context-menu        Disable right-click menu
         --devtools               Enable DevTools (Ctrl+Shift+I)
         --center                 Always open centred on the screen
+        --no-multi-account       Hide "New tab with another account"
         --pin <PIN>              Lock the app with a PIN (Ctrl+Shift+L locks it)
         --lock-timeout <MIN>     Lock again N minutes after unlocking (0 = never, default 30)
     -e, --extension <LINK|ID>    Chrome Web Store link/id or local path (repeatable)
@@ -112,6 +113,7 @@ pub fn cli() -> Result<(), String> {
             "--no-context-menu" => cfg.disable_context_menu = true,
             "--devtools" => cfg.devtools = true,
             "--center" => cfg.center = true,
+            "--no-multi-account" => cfg.multi_account = false,
             "--pin" => cfg.lock_pin = Some(crate::config::pin_hash(&val(&a)?)),
             "--lock-timeout" => {
                 cfg.lock_timeout = val(&a)?
@@ -222,7 +224,7 @@ pub fn build(
     // ---- icon -------------------------------------------------------------------------------
     let img = match icon {
         Some(i) => Some(i),
-        None => fetch_favicon(&host),
+        None => fetch_favicon(&cfg.url, &host),
     };
     if let Some(img) = &img {
         let mut png = Vec::new();
@@ -500,27 +502,186 @@ pub fn delete_app(exe: &std::path::Path) -> Result<(), String> {
     std::fs::remove_dir_all(dir).map_err(|e| format!("{e} — is the app running? Quit it first"))
 }
 
-fn fetch_favicon(host: &str) -> Option<image::DynamicImage> {
-    let sources = [
-        format!("https://www.google.com/s2/favicons?domain={host}&sz=256"),
-        format!("https://icons.duckduckgo.com/ip3/{host}.ico"),
-        format!("https://{host}/favicon.ico"),
-    ];
-    for src in sources {
-        let Ok(mut resp) = ureq::get(&src).call() else {
+fn get_bytes(url: &str) -> Option<Vec<u8>> {
+    let mut resp = ureq::get(url).call().ok()?;
+    resp.body_mut()
+        .with_config()
+        .limit(5 * 1024 * 1024)
+        .read_to_vec()
+        .ok()
+}
+
+/// Resolve `href` (absolute, `//host`, `/path` or relative) against the page URL.
+fn join_url(base: &str, href: &str) -> String {
+    let href = href.trim();
+    if href.starts_with("http://") || href.starts_with("https://") {
+        return href.into();
+    }
+    let scheme = base.split("://").next().unwrap_or("https");
+    if let Some(r) = href.strip_prefix("//") {
+        return format!("{scheme}://{r}");
+    }
+    let origin_end = base
+        .find("://")
+        .map(|i| i + 3 + base[i + 3..].find('/').unwrap_or(base.len() - i - 3))
+        .unwrap_or(base.len());
+    if href.starts_with('/') {
+        return format!("{}{href}", &base[..origin_end]);
+    }
+    let path = base.split(['?', '#']).next().unwrap_or(base);
+    let rel = href.trim_start_matches("./");
+    match path.rfind('/').filter(|&i| i >= origin_end) {
+        Some(i) => format!("{}{rel}", &path[..=i]),
+        None => format!("{}/{rel}", &base[..origin_end]),
+    }
+}
+
+/// Value of attribute `name` inside one HTML tag.
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let low = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(i) = low[from..].find(name) {
+        let i = from + i;
+        from = i + name.len();
+        if i > 0 && !low.as_bytes()[i - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let Some(rest) = tag[i + name.len()..].trim_start().strip_prefix('=') else {
             continue;
         };
-        let Ok(body) = resp
-            .body_mut()
-            .with_config()
-            .limit(5 * 1024 * 1024)
-            .read_to_vec()
-        else {
+        let rest = rest.trim_start();
+        let q = rest.chars().next()?;
+        return if q == '"' || q == '\'' {
+            rest[1..].split(q).next().map(|v| v.to_string())
+        } else {
+            rest.split([' ', '>']).next().map(|v| v.to_string())
+        };
+    }
+    None
+}
+
+/// Icon candidates from the page itself (web manifest icons, `<link rel=icon>`), best first.
+fn page_icons(page: &str) -> Vec<String> {
+    let mut out: Vec<(i32, String)> = Vec::new();
+    if let Some(html) = get_bytes(page).map(|b| String::from_utf8_lossy(&b).into_owned()) {
+        for part in html.split('<').skip(1) {
+            let tag = part.split('>').next().unwrap_or("");
+            if !tag.to_ascii_lowercase().starts_with("link") {
+                continue;
+            }
+            let rel = attr(tag, "rel").unwrap_or_default().to_ascii_lowercase();
+            let Some(href) = attr(tag, "href") else {
+                continue;
+            };
+            let url = join_url(page, &href);
+            if rel.contains("manifest") {
+                let Some(m) = get_bytes(&url)
+                    .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                else {
+                    continue;
+                };
+                for i in m["icons"].as_array().into_iter().flatten() {
+                    let purpose = i["purpose"].as_str().unwrap_or("any");
+                    let Some(src) = i["src"].as_str() else {
+                        continue;
+                    };
+                    // maskable icons have a solid square background
+                    if !purpose.contains("any") || src.ends_with(".svg") {
+                        continue;
+                    }
+                    let size: i32 = i["sizes"]
+                        .as_str()
+                        .and_then(|s| s.split('x').next())
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(64);
+                    out.push((1000 + size.min(512), join_url(&url, src)));
+                }
+            } else if rel.split_whitespace().any(|r| r == "icon") && !href.ends_with(".svg") {
+                let size: i32 = attr(tag, "sizes")
+                    .and_then(|s| s.split('x').next().and_then(|n| n.parse().ok()))
+                    .unwrap_or(32);
+                out.push((500 + size.min(512), url));
+            } else if rel.contains("apple-touch-icon") {
+                out.push((100, url)); // usually an opaque square: last resort
+            }
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.into_iter().map(|x| x.1).collect()
+}
+
+/// Make a solid background that touches the edges transparent, so an icon served as JPEG or
+/// as a flat square doesn't show as a white box in the taskbar / title bar.
+fn clear_background(img: image::DynamicImage) -> image::DynamicImage {
+    let mut im = img.to_rgba8();
+    let (w, h) = im.dimensions();
+    if w < 8 || h < 8 {
+        return img;
+    }
+    let corners =
+        [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].map(|(x, y)| *im.get_pixel(x, y));
+    let bg = corners[0];
+    let near = |p: &image::Rgba<u8>| (0..3).all(|i| (p[i] as i32 - bg[i] as i32).abs() <= 24);
+    if !corners.iter().all(|c| c[3] >= 250 && near(c)) {
+        return img;
+    }
+    let mut seen = vec![false; (w * h) as usize];
+    let mut stack: Vec<(u32, u32)> = Vec::new();
+    for x in 0..w {
+        stack.push((x, 0));
+        stack.push((x, h - 1));
+    }
+    for y in 0..h {
+        stack.push((0, y));
+        stack.push((w - 1, y));
+    }
+    let mut cleared = 0u32;
+    while let Some((x, y)) = stack.pop() {
+        let i = (y * w + x) as usize;
+        if seen[i] {
+            continue;
+        }
+        seen[i] = true;
+        let p = *im.get_pixel(x, y);
+        if p[3] < 250 || !near(&p) {
+            continue;
+        }
+        im.put_pixel(x, y, image::Rgba([p[0], p[1], p[2], 0]));
+        cleared += 1;
+        if x > 0 {
+            stack.push((x - 1, y));
+        }
+        if y > 0 {
+            stack.push((x, y - 1));
+        }
+        if x + 1 < w {
+            stack.push((x + 1, y));
+        }
+        if y + 1 < h {
+            stack.push((x, y + 1));
+        }
+    }
+    // Nearly everything was "background" → it's a flat full-square logo; keep it as is.
+    if cleared > w * h * 9 / 10 {
+        return img;
+    }
+    image::DynamicImage::ImageRgba8(im)
+}
+
+fn fetch_favicon(page: &str, host: &str) -> Option<image::DynamicImage> {
+    let mut sources = page_icons(page);
+    sources.push(format!("https://{host}/favicon.ico"));
+    sources.push(format!(
+        "https://www.google.com/s2/favicons?domain={host}&sz=256"
+    ));
+    sources.push(format!("https://icons.duckduckgo.com/ip3/{host}.ico"));
+    for src in sources {
+        let Some(body) = get_bytes(&src) else {
             continue;
         };
         if let Ok(img) = image::load_from_memory(&body) {
             if img.width() >= 16 {
-                return Some(img);
+                return Some(clear_background(img));
             }
         }
     }
@@ -580,6 +741,20 @@ pub fn pause_if_double_clicked() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_urls() {
+        let p = "https://web.telegram.org/a/";
+        assert_eq!(join_url(p, "./x.png"), "https://web.telegram.org/a/x.png");
+        assert_eq!(join_url(p, "/f.ico"), "https://web.telegram.org/f.ico");
+        assert_eq!(join_url(p, "//cdn.x/i.png"), "https://cdn.x/i.png");
+        assert_eq!(join_url("https://a.com", "i.png"), "https://a.com/i.png");
+        assert_eq!(
+            attr(r#"link rel="icon" href='./a.png' sizes=32x32"#, "href").as_deref(),
+            Some("./a.png")
+        );
+    }
+
     #[test]
     fn names() {
         assert_eq!(

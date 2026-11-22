@@ -211,6 +211,8 @@ struct Req {
     devtools: bool,
     no_context_menu: bool,
     center: bool,
+    #[serde(default = "yes")]
+    multi_account: bool,
     lock_pin: String,
     lock_timeout: u64,
     portable: bool,
@@ -268,6 +270,7 @@ fn do_build(r: Req) -> Result<(Vec<PathBuf>, Vec<String>), String> {
         devtools: r.devtools,
         disable_context_menu: r.no_context_menu,
         center: r.center,
+        multi_account: r.multi_account,
         lock_pin: (!r.lock_pin.trim().is_empty()).then(|| crate::config::pin_hash(&r.lock_pin)),
         lock_timeout: r.lock_timeout,
         portable: r.portable,
@@ -620,3 +623,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Manager UI (HTML/CSS/JS in its own file so it can be checked with `node --check`).
 const PAGE: &str = include_str!("gui_page.html");
+
+fn yes() -> bool {
+    true
+}

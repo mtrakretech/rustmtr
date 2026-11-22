@@ -39,7 +39,13 @@ fn hover_mode() -> bool {
 /// Where the floating toolbar sits: centred near the top.
 fn pill_rect(w: f64) -> Rect {
     let pw = (w - 16.0).min(980.0 * ui_scale()).max(200.0);
-    rect(((w - pw) / 2.0).max(0.0), 6.0, pw, bar_height())
+    // + room for the shadow (the view is transparent around the pill)
+    rect(
+        ((w - pw) / 2.0).max(0.0),
+        5.0,
+        pw,
+        bar_height() + 8.0 * ui_scale(),
+    )
 }
 
 /// Put a child WebView above its siblings (new tabs are created on top of the floating bar).
@@ -99,7 +105,8 @@ enum UserEvent {
         tab: Option<u32>,
         msg: String,
     },
-    NewTab(String),
+    /// Open a tab: url, account (None = same account as the active tab).
+    NewTab(String, Option<u32>),
     Load {
         tab: u32,
         url: String,
@@ -118,6 +125,8 @@ enum UserEvent {
     ExtLoaded(String, Result<crate::wv2::RtExt, String>),
     /// Hide the floating toolbar if nothing re-showed it since (generation number).
     HideBar(u64),
+    /// Outro animation finished → really hide the floating toolbar.
+    HideBarNow(u64),
     /// Periodic check for the PIN lock timeout.
     Tick,
 }
@@ -140,10 +149,15 @@ struct WindowState {
 struct Session {
     tabs: Vec<String>,
     active: usize,
+    /// Account of each tab (0 = main login). Same order as `tabs`.
+    #[serde(default)]
+    accounts: Vec<u32>,
 }
 
 struct Tab {
     id: u32,
+    /// 0 = main login; N = separate WebView2 profile "accountN" (own cookies / login).
+    account: u32,
     view: WebView,
     title: String,
     url: String,
@@ -154,6 +168,7 @@ struct Tab {
 enum Action {
     Show,
     NewTab,
+    NewAccountTab,
     CloseTab,
     Pin,
     Reload,
@@ -335,6 +350,7 @@ const TAB_CMDS: &[&str] = &[
     "prevtab",
     "hover",
     "lock",
+    "newaccount",
 ];
 
 const PAGE_JS: &str = r#"
@@ -353,6 +369,7 @@ const PAGE_JS: &str = r#"
     else if (c && e.shiftKey && (k === 'I' || k === 'i')) { e.preventDefault(); send('devtools'); }
     else if (c && e.shiftKey && (k === 'P' || k === 'p')) { e.preventDefault(); send('pin'); }
     else if (c && e.shiftKey && (k === 'L' || k === 'l')) { e.preventDefault(); send('lock'); }
+    else if (c && e.shiftKey && (k === 'N' || k === 'n')) { e.preventDefault(); send('newaccount'); }
     else if (c && k === ',') { e.preventDefault(); send('settings'); }
     else if (c && (k === 't' || k === 'T')) { e.preventDefault(); send('newtab:'); }
     else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); send('address'); }
@@ -433,13 +450,19 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 .b{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;cursor:default;flex:none;color:var(--mut);font-size:16px}
 .b:hover{background:var(--hov);color:var(--tx)}.b img{width:16px;height:16px}.b.on{color:var(--acc);background:var(--hov)}
 .b.off img{filter:grayscale(1);opacity:.4}
-.b svg{display:block}.b.done{color:#3fb950}
+.b svg{display:block}
+.acc{flex:none;min-width:15px;height:15px;padding:0 3px;border-radius:8px;color:#fff;font-size:10px;line-height:15px;text-align:center;font-weight:700}.b.done{color:#3fb950}
 .tab.on{cursor:text}
 .sep{width:1px;height:18px;background:var(--hov);margin:0 2px}
 .tabs .b{flex:none}
 .zm{display:flex;align-items:center;gap:1px}.b.s{width:22px;font-size:15px}
 .zv{min-width:40px;text-align:center;color:var(--mut);font-size:12px;cursor:default;border-radius:6px;padding:3px 0}.zv:hover{background:var(--hov);color:var(--tx)}
-body.hover .bar{border:1px solid var(--hov);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+html.hover,html.hover body{background:transparent}
+body.hover{padding:1px 3px 7px}
+body.hover .bar{background:var(--bg);border:1px solid var(--hov);border-radius:10px;box-shadow:0 3px 10px rgba(0,0,0,.3);
+  opacity:0;transform:translateY(-110%) scale(.96);transform-origin:50% 0;
+  transition:opacity .16s ease,transform .2s cubic-bezier(.4,0,1,1)}
+body.hover.in .bar{opacity:1;transform:none;transition:opacity .18s ease,transform .26s cubic-bezier(.2,.9,.25,1.15)}
 body.hover .tab{height:28px}
 .ab{display:none;flex:1;gap:6px;align-items:center;min-width:0}.bar.editing .tabs{display:none}.bar.editing .ab{display:flex}
 .ab input#abin{flex:1;min-width:0;height:28px;border-radius:8px;border:1px solid var(--acc);background:var(--tab);color:var(--tx);padding:0 10px;font:inherit;outline:none}
@@ -469,7 +492,11 @@ const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&
 const host = u => { try { return new URL(u).hostname; } catch { return ''; } };
 let newTab = '', cur = '', appIcon = '', hoverMode = false;
 function setZoom(z) { $('zval').textContent = Math.round(z * 100) + '%'; }
-function setHover(h) { hoverMode = h; document.body.classList.toggle('hover', h); }
+const accColor = n => ['#e5534b','#3b82f6','#16a34a','#a855f7','#d97706','#0891b2','#db2777'][(n - 1) % 7];
+function setHover(h) { hoverMode = h; document.body.classList.toggle('hover', h); document.documentElement.classList.toggle('hover', h); }
+// Floating toolbar intro / outro animation (the window hides the view after the outro).
+function intro() { if (document.body.classList.contains('in')) return; void document.body.offsetWidth; requestAnimationFrame(() => document.body.classList.add('in')); }
+function outro() { document.body.classList.remove('in'); }
 const editing = () => document.querySelector('.bar').classList.contains('editing');
 document.documentElement.addEventListener('mouseleave', () => { if (hoverMode && !editing()) send('unhover'); });
 document.documentElement.addEventListener('mouseenter', () => { if (hoverMode) send('hover'); });
@@ -512,6 +539,7 @@ document.addEventListener('keydown', e => {
   else if (e.altKey && k === 'ArrowRight') m = 'forward';
   else if (c && e.shiftKey && (k === 'P' || k === 'p')) m = 'pin';
   else if (c && e.shiftKey && (k === 'L' || k === 'l')) m = 'lock';
+  else if (c && e.shiftKey && (k === 'N' || k === 'n')) m = 'newaccount';
   else if (c && k === ',') m = 'settings';
   else if (c && (k === 't' || k === 'T')) m = 'newtab:';
   else if ((c && (k === 'l' || k === 'L')) || k === 'F6') { e.preventDefault(); edit('url'); return; }
@@ -534,9 +562,9 @@ function render(s) {
   const act = s.tabs.find(t => t.active); cur = act ? act.url : '';
   if (s.tabs_enabled) {
     $('tabs').innerHTML = s.tabs.map(t => `<div class="tab ${t.active?'on':''}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
-      <img src="${esc(t.icon||appIcon)}" onerror="if(appIcon&&this.src!==appIcon)this.src=appIcon;else this.style.visibility='hidden'"><span>${esc(t.title||host(t.url)||'New tab')}</span>
+      <img src="${esc(t.icon||appIcon)}" onerror="if(appIcon&&this.src!==appIcon)this.src=appIcon;else this.style.visibility='hidden'">${t.account?`<b class="acc" style="background:${accColor(t.account)}" title="Account ${t.account}">${t.account}</b>`:''}<span>${esc(t.title||host(t.url)||'New tab')}</span>
       ${s.tabs.length>1?`<div class="x" data-close="${t.id}">×</div>`:''}</div>`).join('') +
-      `<div class="b" id="add" title="New tab: ${esc(newTab)} (right-click to change)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></div>`;
+      `<div class="b" id="add" title="New tab: ${esc(newTab)} (right-click to change)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></div>` + (s.multi ? `<div class="b" id="addacc" title="New tab with another account (Ctrl+Shift+N)"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M19 8v6M16 11h6"/></svg></div>` : '');
   } else {
     const t = s.tabs.find(t => t.active) || {};
     $('tabs').innerHTML = `<div class="title">${esc(t.title)}</div>`;
@@ -559,6 +587,7 @@ document.addEventListener('mousedown', e => {
   if (e.target.closest('#ab')) return;
   if (e.target.closest('#addr')) { e.preventDefault(); edit('url'); return; }
   if (e.target.closest('#add')) { if (e.button === 0) send('newtab:'); return; }
+  if (e.target.closest('#addacc')) { if (e.button === 0) send('newaccount'); return; }
   else if (e.target.closest('#pin')) send('pin');
   else if (e.target.closest('#zin')) send('zoom_in');
   else if (e.target.closest('#zout')) send('zoom_out');
@@ -653,6 +682,7 @@ fn make_tab(
     window: &Window,
     c: &Ctx,
     id: u32,
+    account: u32,
     url: &str,
     bounds: Rect,
 ) -> wry::Result<WebView> {
@@ -672,10 +702,15 @@ fn make_tab(
     let (p1, p2) = (c.proxy.clone(), c.proxy.clone());
     let (int1, int2) = (c.internal.clone(), c.internal.clone());
     let (ext_links, tabs) = (c.cfg.external_links, c.cfg.tabs);
-    let b = base_builder(web, c)
+    let mut b = base_builder(web, c)
         .with_url(url)
         .with_bounds(bounds)
         .with_initialization_script(init);
+    #[cfg(windows)]
+    if account > 0 {
+        use wry::WebViewBuilderExtWindows;
+        b = b.with_profile_name(format!("account{account}"));
+    }
     let b = match user_js {
         Some(js) => b.with_initialization_script(js),
         None => b,
@@ -708,7 +743,7 @@ fn make_tab(
             if ext_links && !host_matches(&url, &int2.read().unwrap_or_else(|e| e.into_inner())) {
                 open_external(&url);
             } else if tabs {
-                let _ = p2.send_event(UserEvent::NewTab(url));
+                let _ = p2.send_event(UserEvent::NewTab(url, Some(account)));
             } else {
                 let _ = p2.send_event(UserEvent::Load { tab: id, url });
             }
@@ -737,6 +772,8 @@ fn make_bar(web: &mut WebContext, window: &Window, c: &Ctx, bounds: Rect) -> wry
     let b = base_builder(web, c)
         .with_html(BAR_HTML.replace("/*ZOOM*/", &format!("body{{zoom:{:.3}}}", ui_scale())))
         .with_bounds(bounds)
+        // Floating pill: transparent around its rounded corners / shadow, and for the fade.
+        .with_transparent(hover_mode())
         .with_ipc_handler(move |req| {
             let _ = p.send_event(UserEvent::Ipc {
                 tab: None,
@@ -958,11 +995,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         let top = bar_h(fullscreen);
         active = active.min(start_urls.len() - 1);
         for (i, u) in start_urls.iter().enumerate() {
+            let account =
+                if cfg.multi_account && cfg.tabs && cfg.restore_tabs && !session.tabs.is_empty() {
+                    session.accounts.get(i).copied().unwrap_or(0)
+                } else {
+                    0
+                };
             let view = make_tab(
                 &mut web,
                 &window,
                 &c,
                 next_id,
+                account,
                 u,
                 rect(0.0, top, w, h - top),
             )?;
@@ -972,6 +1016,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             }
             tabs.push(Tab {
                 id: next_id,
+                account,
                 view,
                 title: String::new(),
                 url: u.clone(),
@@ -1019,6 +1064,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let menu = Menu::new();
     let m_show = MenuItem::new(format!("Show {}", cfg.name), true, None);
     let m_new = MenuItem::new("New tab\tCtrl+T", cfg.tabs, None);
+    let m_newacc = MenuItem::new(
+        "New tab with another account\tCtrl+Shift+N",
+        cfg.tabs && cfg.multi_account,
+        None,
+    );
     let m_close = MenuItem::new("Close tab\tCtrl+W", cfg.tabs, None);
     let m_pin = CheckMenuItem::new("Pin on top\tCtrl+Shift+P", true, cfg.always_on_top, None);
     let m_reload = MenuItem::new("Reload\tCtrl+R", true, None);
@@ -1058,6 +1108,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     for (id, a) in [
         (m_show.id(), Action::Show),
         (m_new.id(), Action::NewTab),
+        (m_newacc.id(), Action::NewAccountTab),
         (m_close.id(), Action::CloseTab),
         (m_pin.id(), Action::Pin),
         (m_reload.id(), Action::Reload),
@@ -1082,6 +1133,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         &m_show,
         &s1,
         &m_new,
+        &m_newacc,
         &m_close,
         &m_reload,
         &m_pin,
@@ -1217,8 +1269,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 },
                 Event::UserEvent(ev) => match ev {
                     UserEvent::Show => todo.push(Action::Show),
-                    UserEvent::NewTab(url) => {
+                    UserEvent::NewTab(url, acc) => {
                         allow_host(&internal, &url);
+                        let account = if cfg.multi_account {
+                            acc.unwrap_or_else(|| tabs.get(active).map(|t| t.account).unwrap_or(0))
+                        } else {
+                            0
+                        };
                         if !cfg.tabs {
                             if let Some(t) = tabs.get(active) {
                                 let _ = t.view.load_url(&url);
@@ -1236,12 +1293,20 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 &window,
                                 &c,
                                 next_id,
+                                account,
                                 &url,
                                 rect(0.0, top, w, h - top),
                             ) {
                                 let _ = view.zoom(zoom);
+                                // A new account's profile needs the extensions registered too.
+                                if account > 0 && rt_synced && !tabs.iter().any(|t| t.account == account) {
+                                    for e in exts.iter().filter(|e| e.enabled) {
+                                        let _ = crate::wv2::add(&view, &ext_dir.join(&e.folder), |_| {});
+                                    }
+                                }
                                 tabs.push(Tab {
                                     id: next_id,
+                                    account,
                                     view,
                                     title: String::new(),
                                     url,
@@ -1367,8 +1432,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 } else {
                                     arg.to_string()
                                 };
-                                let _ = proxy.send_event(UserEvent::NewTab(url));
+                                let acc = tab.and_then(|id| tabs.iter().find(|t| t.id == id)).map(|t| t.account);
+                                let _ = proxy.send_event(UserEvent::NewTab(url, acc));
                             }
+                            "newaccount" if cfg.multi_account && cfg.tabs => todo.push(Action::NewAccountTab),
                             "external" => open_external(arg),
                         "address" => {
                             if let Some(b) = &bar {
@@ -1376,6 +1443,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     bar_gen += 1;
                                     let _ = b.set_visible(true);
                                     raise(b);
+                                    let _ = b.evaluate_script("intro()");
                                 }
                                 let _ = b.focus();
                                 let _ = b.evaluate_script("edit('url')");
@@ -1414,6 +1482,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 let _ = b.set_bounds(pill_rect(w));
                                 let _ = b.set_visible(true);
                                 raise(b);
+                                let _ = b.evaluate_script("intro()");
                             }
                         }
                         "unhover" if hover_mode() => {
@@ -1607,6 +1676,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::HideBar(g) => {
                     if g == bar_gen {
                         if let Some(b) = &bar {
+                            let _ = b.evaluate_script("outro()");
+                        }
+                        let p = proxy.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(230));
+                            let _ = p.send_event(UserEvent::HideBarNow(g));
+                        });
+                    }
+                }
+                UserEvent::HideBarNow(g) => {
+                    if g == bar_gen {
+                        if let Some(b) = &bar {
                             let _ = b.set_visible(false);
                         }
                     }
@@ -1688,8 +1769,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         window.set_minimized(false);
                         window.set_focus();
                     }
+                    Action::NewAccountTab => {
+                        // Smallest account number not open right now (its saved login comes back).
+                        let n = (1..).find(|n| !tabs.iter().any(|t| t.account == *n)).unwrap_or(1);
+                        let _ = proxy.send_event(UserEvent::NewTab(new_tab_url.clone(), Some(n)));
+                    }
                     Action::NewTab => {
-                        let _ = proxy.send_event(UserEvent::NewTab(new_tab_url.clone()));
+                        let _ = proxy.send_event(UserEvent::NewTab(new_tab_url.clone(), None));
                     }
                     Action::CloseTab => {
                         let _ = proxy.send_event(UserEvent::Ipc {
@@ -2144,9 +2230,10 @@ fn render(
     if let Some(b) = bar {
         let st = serde_json::json!({
             "tabs_enabled": cfg.tabs,
+            "multi": cfg.multi_account,
             "pinned": pinned,
             "tabs": tabs.iter().enumerate().map(|(i, t)| serde_json::json!({
-                "id": t.id, "title": t.title, "icon": t.icon, "url": t.url, "active": i == active
+                "id": t.id, "title": t.title, "icon": t.icon, "url": t.url, "active": i == active, "account": t.account
             })).collect::<Vec<_>>(),
             "exts": exts,
         });
@@ -2180,6 +2267,7 @@ fn save_session(file: &Path, cfg: &AppConfig, tabs: &[Tab], active: usize) {
         let s = Session {
             tabs: tabs.iter().map(|t| t.url.clone()).collect(),
             active,
+            accounts: tabs.iter().map(|t| t.account).collect(),
         };
         if let Ok(b) = serde_json::to_vec(&s) {
             let mut last = SESSION_LAST.lock().unwrap_or_else(|e| e.into_inner());

@@ -62,6 +62,8 @@ pub struct AppConfig {
     pub toolbar_style: String,
     /// Open the window centred on the screen every launch (size is still remembered).
     pub center: bool,
+    /// Allow tabs signed in to another account (separate cookies / login per account tab).
+    pub multi_account: bool,
     /// PIN lock: sha256 of the PIN (see `pin_hash`). None = no lock.
     pub lock_pin: Option<String>,
     /// Lock again this many minutes after unlocking. 0 = never (only on start / Ctrl+Shift+L).
@@ -108,6 +110,7 @@ impl Default for AppConfig {
             toolbar_scale: 1.0,
             toolbar_style: "hover".into(),
             center: false,
+            multi_account: true,
             lock_pin: None,
             lock_timeout: 30,
             icon_png: None,

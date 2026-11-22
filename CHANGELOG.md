@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0 — 2026-11-22
+- **Multiple accounts in one app**: 👤+ button, ⋮ → "New tab with another account" or `Ctrl+Shift+N` opens a tab
+  with its own separate login (own cookies / storage), even for the same site. Each account tab has a coloured
+  number badge; links opened from it stay in that account; account tabs come back after a restart with their login.
+  On by default; turn off with the "Multiple accounts" option, `"multi_account": false` or `--no-multi-account`.
+- **App icons without the white box**: the icon now comes from the site's own transparent PNG / ICO (web manifest,
+  `<link rel=icon>`), and a solid background around a logo is made transparent. Fixes the white square in the
+  title bar and taskbar.
+- **Floating toolbar animation**: it slides and fades in when the mouse reaches the top and animates out when it leaves
+
 ## v0.8.0 — 2026-11-22
 - **PIN lock**: protect an app with a PIN (manager "PIN lock" box, `--pin`, or ⋮ → PIN lock…). The page is hidden
   (window title too) until the PIN is entered. Lock any time with `Ctrl+Shift+L` or the 🔒 button. Locks again after
