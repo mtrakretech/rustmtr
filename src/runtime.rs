@@ -394,7 +394,9 @@ function toUrl(u) {
   return 'https://www.google.com/search?q=' + encodeURIComponent(u);
 }
 function setNewTab(u) { newTab = u; $('tabs').querySelector('#add') && ($('add').title = 'New tab: ' + u + ' (right-click to change)'); }
+let editMode = 'url';
 function edit(mode) {
+  editMode = mode;
   $('abin').value = mode === 'newtab' ? newTab : cur;
   $('abnt').checked = mode === 'newtab';
   document.querySelector('.bar').classList.add('editing');
@@ -406,7 +408,8 @@ $('ab').onsubmit = e => {
   let u = $('abin').value.trim(); if (!u) return stopEdit();
   u = toUrl(u);
   if ($('abnt').checked) send('setnewtab:' + u);
-  if (!$('abnt').checked || $('abin').value.trim() !== newTab) send('go:' + u);
+  // Right-click ＋ only changes the new tab page; it never navigates the current tab.
+  if (editMode !== 'newtab') send('go:' + u);
   stopEdit();
 };
 $('abx').onclick = stopEdit;
@@ -453,6 +456,19 @@ send('ready');
 </script></body></html>"##;
 
 type Internal = std::sync::Arc<std::sync::RwLock<Vec<String>>>;
+
+/// Keep this URL's site inside the app: the user opened it on purpose (typed it, new tab page,
+/// restored tab, "Open link in new tab"), so `external_links` must not bounce it to the browser.
+fn allow_host(internal: &Internal, url: &str) {
+    if let Some(h) = host_of(url) {
+        if let Ok(mut v) = internal.write() {
+            let d = base_domain(&h);
+            if !v.contains(&d) {
+                v.push(d);
+            }
+        }
+    }
+}
 
 struct Ctx<'a> {
     cfg: &'a AppConfig,
@@ -728,14 +744,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    let (start_urls, mut active) = if cfg.tabs && cfg.restore_tabs && !session.tabs.is_empty() {
-        (session.tabs.clone(), session.active)
-    } else if cfg.tabs && !cfg.tab_urls.is_empty() {
-        (cfg.tab_urls.clone(), 0)
-    } else {
-        (vec![cfg.url.clone()], 0)
-    };
+    let (start_urls, mut active): (Vec<String>, usize) =
+        if cfg.tabs && cfg.restore_tabs && !session.tabs.is_empty() {
+            (session.tabs.clone(), session.active)
+        } else if cfg.tabs && !cfg.tab_urls.is_empty() {
+            (cfg.tab_urls.clone(), 0)
+        } else {
+            (vec![cfg.url.clone()], 0)
+        };
 
+    for u in start_urls.iter().chain(cfg.new_tab_url.iter()) {
+        allow_host(&internal, u);
+    }
     let toolbar = cfg.toolbar;
     let bar_h = move |fs: bool| if toolbar && !fs { bar_height() } else { 0.0 };
 
@@ -970,6 +990,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 Event::UserEvent(ev) => match ev {
                     UserEvent::Show => todo.push(Action::Show),
                     UserEvent::NewTab(url) => {
+                        allow_host(&internal, &url);
                         if !cfg.tabs {
                             if let Some(t) = tabs.get(active) {
                                 let _ = t.view.load_url(&url);
@@ -1114,14 +1135,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "go" if !arg.is_empty() => {
                             // A site the user typed stays inside the app (not sent to the browser).
-                            if let Some(h) = host_of(arg) {
-                                if let Ok(mut v) = internal.write() {
-                                    let d = base_domain(&h);
-                                    if !v.contains(&d) {
-                                        v.push(d);
-                                    }
-                                }
-                            }
+                            allow_host(&internal, arg);
                             if let Some(t) = tabs.get(active) {
                                 let _ = t.view.load_url(arg);
                                 let _ = t.view.focus();
@@ -1129,6 +1143,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }
                         "setnewtab" if !arg.is_empty() => {
                             new_tab_url = arg.to_string();
+                            allow_host(&internal, arg);
                             let _ = patch_settings(serde_json::json!({ "new_tab_url": new_tab_url }));
                             if let Some(b) = &bar {
                                 let _ = b.evaluate_script(&format!("setNewTab({})", serde_json::to_string(&new_tab_url).unwrap_or_default()));
