@@ -1,0 +1,60 @@
+# rustpake (repo: mtrakretech/rustmtr) — guide for Claude Code
+
+Turns any URL into a small Windows desktop app (Rust + WebView2), like Pake but packing takes under a second.
+Owner: MTR. Main target: **Windows 10/11**. Local checkout: `E:\rustmtr\rustmtr`. Apps install to `C:\mtrrust`.
+
+## Always
+- `git pull` before working. Commit small, focused fixes and push to `main`. Releases = tag `vX.Y.Z` → GitHub Actions
+  builds and publishes `rustpake.exe` + `Telegram.zip`.
+- Bump `version` in `Cargo.toml` + add a `CHANGELOG.md` entry for every release.
+- `cargo build --release` must have **0 warnings**; `cargo test` must pass; `cargo fmt`.
+- Embedded HTML/JS lives in Rust raw strings. After editing JS, extract it and run `node --check` on it
+  (a syntax error = a blank toolbar / dead GUI with no visible error).
+- Test on the real machine: build, pack a test app, run it, check the folder and the `data\*.json` diagnostics.
+
+## How it works
+One binary, two modes (`src/main.rs`):
+- **No payload attached** → packer: GUI (`gui.rs`) when started with no args, CLI (`pack.rs`) with args.
+- **Payload attached** (`[json][u64 len]["RPAKE01\0"]` at the end of the exe, `config.rs`) → runs as the app (`runtime.rs`).
+
+Packing = copy own exe, set the icon + GUI subsystem with `editpe`, append the config. No compiler is needed.
+
+## Layout of a packed app
+```
+C:\mtrrust\
+  rustpake.exe            packer GUI / CLI
+  _extensions\<id>\       shared extension library (unpacked CRX, manifest "key" set so id = store id)
+  <Name>\<Name>.exe       app
+  <Name>\<Name>.json      settings; overrides the embedded config, edited live (patch_settings)
+  <Name>\data\profile\    WebView2 user data (login), portable
+  <Name>\data\window.json, session.json (tabs), extensions_runtime.json (diagnostics)
+```
+
+## Files
+- `config.rs` — `AppConfig` (serde defaults!), payload read/write, `read_app(exe)`, settings JSON merge/patch,
+  `data_dir()` (portable → `exe_dir\data`), `ext_dir()` (shared → `<root>\_extensions`).
+- `pack.rs` — CLI, `build()`, `app_program()` (editpe), `update_app()`, `delete_app()`, bulk, favicon fetch,
+  desktop shortcut (PowerShell WScript.Shell).
+- `gui.rs` — rustpake manager window: My apps / New app / Bulk / Extensions. HTML in `PAGE`.
+  IPC: JSON `{cmd: ...}` → `enum Msg` (serde tag `cmd`, snake_case). Slow work runs in threads; results come back via `evaluate_script`.
+  `RUSTPAKE_PAGE=new|bulk|exts` env var opens a page directly (for screenshots).
+- `runtime.rs` — app window: tao window + child WebViews (one per tab) + toolbar WebView (`BAR_HTML`),
+  page script `PAGE_JS` (shortcuts, title/url/favicon reporting, link right-click menu), muda menus
+  (tray + ⋮ + extension right-click), Manage-extensions window (`MANAGE_HTML`), extension popup windows,
+  single instance (localhost TCP port from the app name), autostart (HKCU Run), clear data (marker + restart).
+- `ext.rs` — Web Store link → id, CRX download (clients2.google.com), CRX3 → zip, public key → manifest `key`,
+  `list()` → `ExtInfo` (popup/options/icon), install/sync.
+- `wv2.rs` — direct WebView2 COM (`ICoreWebView2Profile7`): list / add / enable / remove extensions with real
+  runtime ids. wry's own `with_extensions_path` failed silently, so it is NOT used — extensions are added via `wv2::add`.
+
+## Key versions
+wry 0.57, tao 0.37, tray-icon 0.26 (muda), webview2-com 0.39, windows 0.62, editpe 0.2, ureq 3, zip.
+Static CRT via `.cargo/config.toml` (no VC++ redistributable needed). CI: `.github/workflows/release.yml`
+(windows-latest: test, build, VC runtime check, pack + smoke test, extension test, bulk test, GUI smoke).
+
+## Rules learned the hard way
+- Every WebView in one profile must be created with identical environment options (`base_builder`).
+- Child webviews: `build_as_child` + `set_bounds` on resize; logical coordinates.
+- Don't re-render HTML lists on a timer if nothing changed (it eats clicks).
+- In-page menus: close-on-mousedown must ignore clicks inside the menu (`composedPath`).
+- Python/sed edits against rustfmt'd code silently miss — verify every edit applied.
