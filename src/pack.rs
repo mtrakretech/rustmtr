@@ -40,6 +40,7 @@ OPTIONS:
     -e, --extension <LINK|ID>    Chrome Web Store link/id or local path (repeatable)
         --portable               Keep login data next to the exe (copy = carry login)
         --cli                    Text-mode interactive packer (no GUI)
+        --update <EXE>           Rebuild an existing app with this version (keeps login/settings)
     -h, --help                   Show this help
     -V, --version                Show version
 
@@ -119,6 +120,13 @@ pub fn cli() -> Result<(), String> {
                     serde_json::to_string_pretty(&crate::ext::list(&dir, &[], None))
                         .unwrap_or_default()
                 );
+                return Ok(());
+            }
+            "--update" => {
+                // Rebuild an existing app exe with this version (keeps JSON, login, extensions).
+                let exe = PathBuf::from(val(&a)?);
+                update_app(&exe)?;
+                println!("✔ updated {}", exe.display());
                 return Ok(());
             }
             "--shortcut" => shortcut = true,

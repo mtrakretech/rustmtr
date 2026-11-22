@@ -56,6 +56,8 @@ pub struct AppConfig {
     pub tab_urls: Vec<String>,
     /// Reopen the tabs that were open last time.
     pub restore_tabs: bool,
+    /// Extra size factor for the top bar (1.0 = Chrome-like 40px; Windows DPI scaling is applied on top).
+    pub toolbar_scale: f64,
     /// PNG bytes of the window/tray icon (embedded only, never written to the JSON).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon_png: Option<Vec<u8>>,
@@ -95,6 +97,7 @@ impl Default for AppConfig {
             new_tab_url: None,
             tab_urls: vec![],
             restore_tabs: true,
+            toolbar_scale: 1.0,
             icon_png: None,
         }
     }

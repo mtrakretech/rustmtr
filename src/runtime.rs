@@ -23,7 +23,8 @@ use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder};
 /// Toolbar height in logical pixels.
 static UI_SCALE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
 
-/// UI scale for the toolbar: 1.0 on a ~1600px-wide (logical) screen, bigger on large screens.
+/// Extra toolbar scale from the `toolbar_scale` setting. Everything is in logical pixels, so
+/// Windows DPI scaling is already applied by WebView2/tao — the screen width is NOT used.
 fn ui_scale() -> f64 {
     *UI_SCALE.get().unwrap_or(&1.0)
 }
@@ -331,8 +332,8 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 .tab img{width:16px;height:16px;flex:none}.tab span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .x{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:var(--mut);flex:none;font-size:14px}.x:hover{background:var(--hov);color:var(--tx)}
 .title{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 8px;color:var(--mut)}
-.b{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;cursor:default;flex:none;color:var(--mut);font-size:16px}
-.b:hover{background:var(--hov);color:var(--tx)}.b img{width:18px;height:18px}.b.on{color:var(--acc);background:var(--hov)}
+.b{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;cursor:default;flex:none;color:var(--mut);font-size:16px}
+.b:hover{background:var(--hov);color:var(--tx)}.b img{width:16px;height:16px}.b.on{color:var(--acc);background:var(--hov)}
 .b.off img{filter:grayscale(1);opacity:.4}
 .sep{width:1px;height:18px;background:var(--hov);margin:0 2px}
 .tabs .b{flex:none}
@@ -355,7 +356,23 @@ const BAR_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><sty
 <script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
 const esc = s => (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let newTab = '', cur = '';
+const host = u => { try { return new URL(u).hostname; } catch { return ''; } };
+let newTab = '', cur = '', appIcon = '';
+function setAppIcon(u) { appIcon = u || ''; }
+// Address-bar text → URL. Only treat it as a URL if it has a scheme, or a host with a real
+// TLD (letters, 2+), or is localhost / an IPv4 address (optional port). Otherwise search.
+function toUrl(u) {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(u) || /^(about|data|javascript|mailto|file|edge|chrome):/i.test(u)) return u;
+  if (!/\s/.test(u)) {
+    const m = u.match(/^([^\/?#:@]+)(:\d{1,5})?([\/?#].*)?$/);
+    if (m) {
+      const h = m[1].toLowerCase();
+      if (h === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return 'http://' + u;
+      if (/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(h) || /^([a-z0-9-]+\.)+xn--[a-z0-9-]+$/i.test(h)) return 'https://' + u;
+    }
+  }
+  return 'https://www.google.com/search?q=' + encodeURIComponent(u);
+}
 function setNewTab(u) { newTab = u; $('tabs').querySelector('#add') && ($('add').title = 'New tab: ' + u + ' (right-click to change)'); }
 function edit(mode) {
   $('abin').value = mode === 'newtab' ? newTab : cur;
@@ -367,7 +384,7 @@ function stopEdit() { document.querySelector('.bar').classList.remove('editing')
 $('ab').onsubmit = e => {
   e.preventDefault();
   let u = $('abin').value.trim(); if (!u) return stopEdit();
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = (u.includes('.') && !u.includes(' ')) ? 'https://' + u : 'https://www.google.com/search?q=' + encodeURIComponent(u);
+  u = toUrl(u);
   if ($('abnt').checked) send('setnewtab:' + u);
   if (!$('abnt').checked || $('abin').value.trim() !== newTab) send('go:' + u);
   stopEdit();
@@ -378,7 +395,7 @@ function render(s) {
   const act = s.tabs.find(t => t.active); cur = act ? act.url : '';
   if (s.tabs_enabled) {
     $('tabs').innerHTML = s.tabs.map(t => `<div class="tab ${t.active?'on':''}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
-      <img src="${esc(t.icon)}" onerror="this.style.visibility='hidden'"><span>${esc(t.title||'New tab')}</span>
+      <img src="${esc(t.icon||appIcon)}" onerror="if(appIcon&&this.src!==appIcon)this.src=appIcon;else this.style.visibility='hidden'"><span>${esc(t.title||host(t.url)||'New tab')}</span>
       ${s.tabs.length>1?`<div class="x" data-close="${t.id}">×</div>`:''}</div>`).join('') +
       `<div class="b" id="add" title="New tab: ${esc(newTab)} (right-click to change)">＋</div>`;
   } else {
@@ -433,13 +450,21 @@ fn base_builder<'a>(web: &'a mut WebContext, c: &Ctx) -> WebViewBuilder<'a> {
     #[cfg(windows)]
     {
         use wry::WebViewBuilderExtWindows;
+        let mut args = String::from(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=OverlayScrollbar",
+        );
+        // Testing hook: RUSTPAKE_DEBUG_PORT=9222 exposes the WebViews over CDP.
+        if let Some(port) = std::env::var("RUSTPAKE_DEBUG_PORT")
+            .ok()
+            .and_then(|p| p.parse::<u16>().ok())
+        {
+            args.push_str(&format!(" --remote-debugging-port={port}"));
+        }
         b = b
             .with_browser_extensions_enabled(true)
             .with_default_context_menus(!c.cfg.disable_context_menu)
             .with_browser_accelerator_keys(c.cfg.devtools)
-            .with_additional_browser_args(
-                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=OverlayScrollbar",
-            );
+            .with_additional_browser_args(&args);
     }
     b
 }
@@ -652,10 +677,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         wb = wb.with_window_icon(Icon::from_rgba(rgba.clone(), *w, *h).ok());
     }
     let window = wb.build(&event_loop)?;
-    if let Some(m) = window.current_monitor() {
-        let w = m.size().to_logical::<f64>(m.scale_factor()).width;
-        let _ = UI_SCALE.set((w / 1600.0).clamp(1.0, 1.6));
-    }
+    let ts = if cfg.toolbar_scale.is_finite() && cfg.toolbar_scale > 0.0 {
+        cfg.toolbar_scale.clamp(0.75, 2.0)
+    } else {
+        1.0
+    };
+    let _ = UI_SCALE.set(ts);
     let mut fullscreen = cfg.fullscreen;
     if fullscreen {
         window.set_fullscreen(Some(Fullscreen::Borderless(None)));
@@ -862,6 +889,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut load_errors: Vec<String> = ext_errors.clone();
     let mut manage: Option<(Window, WebView)> = None;
     let mut manage_status = String::new();
+    // Fallback icon for tabs whose page has no (loadable) favicon.
+    let app_icon = cfg
+        .icon_png
+        .as_ref()
+        .map(|b| format!("data:image/png;base64,{}", ext::b64(b)))
+        .unwrap_or_default();
 
     event_loop.run(
         move |event, target: &EventLoopWindowTarget<UserEvent>, control_flow| {
@@ -952,10 +985,14 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         let (cmd, arg) = msg.split_once(':').unwrap_or((msg.as_str(), ""));
                         match cmd {
                             "ready" => {
-                            render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                             if let Some(b) = &bar {
-                                let _ = b.evaluate_script(&format!("setNewTab({})", serde_json::to_string(&new_tab_url).unwrap_or_default()));
+                                let _ = b.evaluate_script(&format!(
+                                    "setAppIcon({});setNewTab({})",
+                                    serde_json::to_string(&app_icon).unwrap_or_default(),
+                                    serde_json::to_string(&new_tab_url).unwrap_or_default()
+                                ));
                             }
+                            render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                             if !rt_synced {
                                 rt_synced = true;
                                 // Register each extension with WebView2 ourselves so we get its
