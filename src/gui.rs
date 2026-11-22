@@ -321,7 +321,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let html = PAGE
         .replace(
             "{{OUT}}",
-            &default_out().display().to_string().replace('\\', "\\\\"),
+            // Goes into an HTML attribute (value="…"), not a JS string: HTML-escape only.
+            &default_out()
+                .display()
+                .to_string()
+                .replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;"),
         )
         .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
         .replace(
@@ -335,11 +341,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .join("_packer"),
     ));
     let p = proxy.clone();
-    let builder = WebViewBuilder::new_with_web_context(&mut ctx)
+    #[allow(unused_mut)]
+    let mut builder = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_html(html)
         .with_ipc_handler(move |req| {
             let _ = p.send_event(UserEvent::Ipc(req.body().clone()));
         });
+    // Testing hook (same as the apps): RUSTPAKE_DEBUG_PORT exposes the page over CDP.
+    #[cfg(windows)]
+    if let Ok(port) = std::env::var("RUSTPAKE_DEBUG_PORT") {
+        use wry::WebViewBuilderExtWindows;
+        builder = builder.with_additional_browser_args(&format!("--remote-debugging-port={port}"));
+    }
 
     #[cfg(not(target_os = "linux"))]
     let webview = builder.build(&window)?;
@@ -392,8 +405,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(d) = Path::new(&path).parent() {
                             c.current_dir(d);
                         }
-                        let _ = c.spawn();
-                        bg(p, Box::new(|| { std::thread::sleep(std::time::Duration::from_millis(1500)); "refreshApps()".into() }));
+                        // The app must not inherit our test/debug env.
+                        c.env_remove("RUSTPAKE_DEBUG_PORT").env_remove("RUSTPAKE_PAGE");
+                        match c.spawn() {
+                            Ok(_) => bg(p, Box::new(|| {
+                                std::thread::sleep(std::time::Duration::from_millis(1500));
+                                "refreshApps()".into()
+                            })),
+                            Err(e) => {
+                                let _ = webview.evaluate_script(&js_call("toast", format!("✖ Could not start {path}: {e}")));
+                            }
+                        }
                     }
                     Ok(Msg::Reveal { path }) => {
                         #[cfg(windows)]
@@ -438,16 +460,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ),
                     Ok(Msg::Settings { path }) => {
                         let json = Path::new(&path).with_extension("json");
+                        // Apps write their JSON on first launch; make sure there is one to edit.
+                        if !json.exists() {
+                            if let Some(cfg) = read_app(Path::new(&path)) {
+                                let _ = crate::config::write_settings(&cfg, &json);
+                            }
+                        }
                         #[cfg(windows)]
                         let _ = std::process::Command::new("notepad").arg(&json).spawn();
                         #[cfg(not(windows))]
                         crate::runtime::open_external(&json.display().to_string());
                     }
-                    Ok(Msg::Shortcut { path }) => {
-                        let exe = PathBuf::from(&path);
-                        crate::pack::create_shortcut(&exe, &exe.file_stem().unwrap_or_default().to_string_lossy());
-                        let _ = webview.evaluate_script(&js_call("toast", "✔ Desktop shortcut created".to_string()));
-                    }
+                    Ok(Msg::Shortcut { path }) => bg(
+                        p,
+                        // PowerShell takes ~1 s — keep the window responsive.
+                        Box::new(move || {
+                            let exe = PathBuf::from(&path);
+                            let name = exe.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                            crate::pack::create_shortcut(&exe, &name);
+                            let ok = dirs::desktop_dir().map(|d| d.join(format!("{name}.lnk")).exists()).unwrap_or(false);
+                            js_call("toast", if ok { format!("✔ Desktop shortcut created: {name}") } else { "✖ Could not create the shortcut".to_string() })
+                        }),
+                    ),
                     Ok(Msg::Exts { root }) => bg(p, Box::new(move || js_call("onExts", ext_state(Path::new(&root))))),
                     Ok(Msg::ExtAdd { root, link }) => bg(
                         p,
@@ -755,6 +789,7 @@ $('updall').onclick = () => { toast('Updating…'); send({cmd:'update_all', root
 $('apps').addEventListener('click', e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
   const a = apps[b.dataset.i], act = b.dataset.a;
+  if (act === 'shortcut') toast('Creating shortcut…');
   if (act === 'delete') { if (!confirm(`Delete "${a.name}"?\n\nThis removes its folder, settings and login data.`)) return; }
   if (act === 'update') toast('Updating ' + a.name + '…');
   if (act === 'launch') toast((a.running ? 'Showing ' : 'Launching ') + a.name + '…');
@@ -859,8 +894,8 @@ setInterval(() => { if ($('p-apps').classList.contains('on')) refreshApps(); }, 
 // ---------- automatic scaling for any screen size ----------
 let userZoom = 1; try { userZoom = parseFloat(localStorage.getItem('rp_zoom')) || 1; } catch {}
 function fit() {
-  // 1.0 at ~1280px wide, grows on big/high-res screens, never below 0.9
-  const auto = Math.min(1.9, Math.max(0.9, window.innerWidth / 1280));
+  // Windows DPI scaling is already applied; only nudge for very small / large windows.
+  const auto = Math.min(1.25, Math.max(0.9, window.innerWidth / 1400));
   const z = auto * userZoom;
   document.body.style.setProperty('--z', z.toFixed(3));
   // px inside a zoomed body are multiplied by z on every engine → divide to fill the window exactly

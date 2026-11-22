@@ -168,6 +168,11 @@ fn applog(msg: &str) {
 pub fn hidden(cmd: &str) -> std::process::Command {
     #[allow(unused_mut)]
     let mut c = std::process::Command::new(cmd);
+    // Packed apps / the GUI have no console: children must not inherit invalid std handles
+    // (PowerShell silently fails with them). `.output()` still captures, it overrides these.
+    c.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

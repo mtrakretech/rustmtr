@@ -293,8 +293,12 @@ pub fn parse_bulk(text: &str) -> Vec<(Option<String>, String, Vec<String>)> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|l| {
             let parts: Vec<&str> = l.split('|').map(str::trim).collect();
+            // `Name | URL | exts`, but the name is optional: `URL | exts` works too.
+            let looks_url = |s: &str| s.contains("://") || (s.contains('.') && !s.contains(' '));
             let (name, url, exts) = match parts.as_slice() {
                 [url] => (None, *url, ""),
+                [a, b] if looks_url(a) && !looks_url(b) => (None, *a, *b),
+                [a, b] if looks_url(a) && crate::ext::parse_id(b).is_some() => (None, *a, *b),
                 [name, url] => (Some(*name), *url, ""),
                 [name, url, exts, ..] => (Some(*name), *url, *exts),
                 [] => (None, "", ""),
@@ -507,6 +511,26 @@ mod tests {
         assert_eq!(title_from_host("web.telegram.org"), "Telegram");
         assert_eq!(title_from_host("www.youtube.com"), "Youtube");
         assert_eq!(title_from_host("localhost"), "Localhost");
+    }
+
+    #[test]
+    fn bulk_url_then_extensions() {
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        let v = parse_bulk(&format!(
+            "https://example.org | {id}
+https://x.com | https://chromewebstore.google.com/detail/u/{id}
+My.App | https://y.com"
+        ));
+        assert_eq!(
+            v[0],
+            (None, "https://example.org".into(), vec![id.to_string()])
+        );
+        assert_eq!(v[1].0, None);
+        assert_eq!(v[1].1, "https://x.com");
+        assert_eq!(
+            v[2],
+            (Some("My.App".into()), "https://y.com".into(), vec![])
+        );
     }
 
     #[test]
