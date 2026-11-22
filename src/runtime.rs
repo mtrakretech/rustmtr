@@ -145,6 +145,26 @@ pub fn instance_port(name: &str) -> u16 {
     40000 + (h % 20000) as u16
 }
 
+/// Append a line to `data\app.log` (diagnostics for things that fail silently).
+fn applog(msg: &str) {
+    if let Some(cfg) = crate::config::read_embedded() {
+        let p = cfg.data_dir().join("app.log");
+        if std::fs::metadata(&p)
+            .map(|m| m.len() > 256 * 1024)
+            .unwrap_or(false)
+        {
+            let _ = std::fs::remove_file(&p);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&p)
+        {
+            let _ = writeln!(f, "{msg}");
+        }
+    }
+}
+
 pub fn hidden(cmd: &str) -> std::process::Command {
     #[allow(unused_mut)]
     let mut c = std::process::Command::new(cmd);
@@ -432,10 +452,12 @@ document.addEventListener('contextmenu', e => {
 send('ready');
 </script></body></html>"##;
 
+type Internal = std::sync::Arc<std::sync::RwLock<Vec<String>>>;
+
 struct Ctx<'a> {
     cfg: &'a AppConfig,
     proxy: &'a EventLoopProxy<UserEvent>,
-    internal: &'a [String],
+    internal: &'a Internal,
 }
 
 /// Shared WebView2 settings — every webview in one profile must use identical options.
@@ -503,7 +525,7 @@ fn make_tab(
         ));
     }
     let (p1, p2) = (c.proxy.clone(), c.proxy.clone());
-    let (int1, int2) = (c.internal.to_vec(), c.internal.to_vec());
+    let (int1, int2) = (c.internal.clone(), c.internal.clone());
     let (ext_links, tabs) = (c.cfg.external_links, c.cfg.tabs);
     let b = base_builder(web, c)
         .with_url(url)
@@ -516,7 +538,10 @@ fn make_tab(
             });
         })
         .with_navigation_handler(move |url| {
-            if ext_links && is_http(&url) && !host_matches(&url, &int1) {
+            if ext_links
+                && is_http(&url)
+                && !host_matches(&url, &int1.read().unwrap_or_else(|e| e.into_inner()))
+            {
                 open_external(&url);
                 return false;
             }
@@ -530,7 +555,7 @@ fn make_tab(
             if !is_http(&url) || auth || features.size.is_some() {
                 return NewWindowResponse::Allow;
             }
-            if ext_links && !host_matches(&url, &int2) {
+            if ext_links && !host_matches(&url, &int2.read().unwrap_or_else(|e| e.into_inner())) {
                 open_external(&url);
             } else if tabs {
                 let _ = p2.send_event(UserEvent::NewTab(url));
@@ -697,6 +722,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     internal.extend(AUTH_HOSTS.iter().map(|s| s.to_string()));
+    let internal: Internal = std::sync::Arc::new(std::sync::RwLock::new(internal));
 
     let session: Session = std::fs::read(&session_file)
         .ok()
@@ -877,6 +903,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut zoom = state.zoom;
     let mut pinned = cfg.always_on_top;
     let mut popups: Vec<(tao::window::Window, WebView)> = vec![];
+    // (window, extension id) of each open extension page window.
+    let mut popup_ext: Vec<(tao::window::WindowId, String)> = vec![];
+    let mut ext_menu_ids: Vec<MenuId> = vec![];
     let mut disabled = cfg.disabled_extensions.clone();
     let mut ext_entries = cfg.extensions.clone();
     let mut rt_synced = false;
@@ -909,6 +938,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 } if window_id != main_id => match event {
                     WindowEvent::CloseRequested => {
                     popups.retain(|(w, _)| w.id() != window_id);
+                    popup_ext.retain(|(w, _)| *w != window_id);
                     if manage.as_ref().map(|(w, _)| w.id()) == Some(window_id) {
                         manage = None;
                     }
@@ -1083,6 +1113,15 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                         "go" if !arg.is_empty() => {
+                            // A site the user typed stays inside the app (not sent to the browser).
+                            if let Some(h) = host_of(arg) {
+                                if let Ok(mut v) = internal.write() {
+                                    let d = base_domain(&h);
+                                    if !v.contains(&d) {
+                                        v.push(d);
+                                    }
+                                }
+                            }
                             if let Some(t) = tabs.get(active) {
                                 let _ = t.view.load_url(arg);
                                 let _ = t.view.focus();
@@ -1331,6 +1370,15 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             e.popup_url().or(e.options_url())
                         };
                         let Some(url) = url else { continue };
+                        // Clicking the button again closes its page (like Chrome's popups).
+                        let open: Vec<_> = popup_ext.iter().filter(|(_, x)| x == id).map(|(w, _)| *w).collect();
+                        if !open.is_empty() {
+                            popups.retain(|(w, _)| !open.contains(&w.id()));
+                            popup_ext.retain(|(_, x)| x != id);
+                            if !is_opts {
+                                continue;
+                            }
+                        }
                         // Extension UI in a small window centred over the app.
                         let (pw, ph) = if is_opts || e.popup.is_none() {
                             (900.0, 700.0)
@@ -1343,6 +1391,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             .unwrap_or_default()
                             .to_logical::<f64>(scale);
                         let (ww, wh) = win_size(&window);
+                        applog(&format!("open extension page {url}"));
                         let built = WindowBuilder::new()
                             .with_title(&e.name)
                             .with_inner_size(LogicalSize::new(pw, ph))
@@ -1361,8 +1410,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             let b = base_builder(&mut web, &c)
                                 .with_url(&url)
                                 .with_bounds(rect(0.0, 0.0, pw, ph));
-                            if let Ok(v) = build_child(b, &pwin) {
-                                popups.push((pwin, v));
+                            match build_child(b, &pwin) {
+                                Ok(v) => {
+                                    popup_ext.push((pwin.id(), id.clone()));
+                                    popups.push((pwin, v));
+                                }
+                                Err(err) => applog(&format!("extension popup {url}: {err}")),
                             }
                         }
                     }
@@ -1376,6 +1429,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             disabled.push(id.clone());
                         }
                         let _ = patch_settings(serde_json::json!({ "disabled_extensions": disabled }));
+                        if !on {
+                            let gone: Vec<_> = popup_ext.iter().filter(|(_, x)| *x == id).map(|(w, _)| *w).collect();
+                            popups.retain(|(w, _)| !gone.contains(&w.id()));
+                            popup_ext.retain(|(_, x)| *x != id);
+                        }
                         if let Some(c) = ext_checks.get(&id) {
                             c.set_checked(on);
                         }
@@ -1400,7 +1458,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         let _ = patch_settings(serde_json::json!({
                             "extensions": ext_entries, "disabled_extensions": disabled
                         }));
-                        popups.retain(|(w, _)| w.title() != e.name);
+                        let gone: Vec<_> = popup_ext.iter().filter(|(_, x)| *x == e.id).map(|(w, _)| *w).collect();
+                        popups.retain(|(w, _)| !gone.contains(&w.id()));
+                        popup_ext.retain(|(_, x)| *x != e.id);
                         manage_status = format!("Removed {}", e.name);
                         render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                         render_manage(&manage, &exts, &manage_status);
@@ -1421,6 +1481,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(e) = exts.iter().find(|e| e.id == id) {
                         use tao::platform::windows::WindowExtWindows;
                         use tray_icon::menu::ContextMenu;
+                        // Forget the previous right-click menu's items.
+                        for old in ext_menu_ids.drain(..) {
+                            actions.remove(&old);
+                        }
                         let m = Menu::new();
                         let title = MenuItem::new(&e.name, false, None);
                         let open = MenuItem::new("Open", e.enabled && (e.popup.is_some() || e.options.is_some()), None);
@@ -1439,6 +1503,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             (folder.id(), Action::ExtFolder(id.clone())),
                             (manage_it.id(), Action::Manage),
                         ] {
+                            ext_menu_ids.push(it.clone());
                             actions.insert(it.clone(), a);
                         }
                         let (x1, x2, x3) = (
