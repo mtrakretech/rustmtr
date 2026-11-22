@@ -41,7 +41,10 @@ C:\mtrrust\
 - `runtime.rs` — app window: tao window + child WebViews (one per tab) + toolbar WebView (`BAR_HTML`),
   page script `PAGE_JS` (shortcuts, title/url/favicon reporting, link right-click menu), muda menus
   (tray + ⋮ + extension right-click), Manage-extensions window (`MANAGE_HTML`), extension popup windows,
-  single instance (localhost TCP port from the app name), autostart (HKCU Run), clear data (marker + restart).
+  single instance (localhost TCP port from the app name), autostart (HKCU Run), clear data (marker + restart),
+  PIN lock overlay (`LOCK_HTML`), in-app Settings overlay (`src/app_settings.html`, IPC `s_ready`/`s_save`/`s_close`),
+  account tabs (WebView2 profile `accountN`).
+- `build.rs` + `assets/rustpake.ico|png` — rustpake's own icon (embedded with winresource; `brand_icon()` loads the png).
 - `ext.rs` — Web Store link → id, CRX download (clients2.google.com), CRX3 → zip, public key → manifest `key`,
   `list()` → `ExtInfo` (popup/options/icon), install/sync.
 - `wv2.rs` — direct WebView2 COM (`ICoreWebView2Profile7`): list / add / enable / remove extensions with real

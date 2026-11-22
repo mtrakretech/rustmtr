@@ -376,58 +376,10 @@ pub fn create_shortcut(exe: &std::path::Path, name: &str) {
     let _ = (exe, name);
 }
 
-/// rustpake's own icon, drawn in code: orange rounded square with a white lightning bolt.
+/// rustpake's own icon (assets/rustpake.png; the .ico is embedded by build.rs).
 pub fn brand_icon() -> image::DynamicImage {
-    let n = 256u32;
-    let mut img = image::RgbaImage::new(n, n);
-    let r = 56.0f32;
-    // bolt polygon (in 0..256 space)
-    let bolt = [
-        (150.0, 28.0),
-        (66.0, 142.0),
-        (122.0, 142.0),
-        (100.0, 228.0),
-        (190.0, 106.0),
-        (134.0, 106.0),
-    ];
-    let inside = |x: f32, y: f32| {
-        let mut c = false;
-        let mut j = bolt.len() - 1;
-        for i in 0..bolt.len() {
-            let (xi, yi) = bolt[i];
-            let (xj, yj) = bolt[j];
-            if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
-                c = !c;
-            }
-            j = i;
-        }
-        c
-    };
-    for y in 0..n {
-        for x in 0..n {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // rounded-square mask with soft edge
-            let dx = (fx - n as f32 / 2.0).abs() - (n as f32 / 2.0 - r);
-            let dy = (fy - n as f32 / 2.0).abs() - (n as f32 / 2.0 - r);
-            let d = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() - r + dx.max(dy).min(0.0);
-            let a = (0.5 - d).clamp(0.0, 1.0);
-            if a <= 0.0 {
-                continue;
-            }
-            let t = (fx + fy) / (2.0 * n as f32);
-            let (cr, cg, cb) = if inside(fx, fy) {
-                (255.0, 250.0, 240.0)
-            } else {
-                (246.0 - 46.0 * t, 160.0 - 96.0 * t, 77.0 - 51.0 * t)
-            };
-            img.put_pixel(
-                x,
-                y,
-                image::Rgba([cr as u8, cg as u8, cb as u8, (a * 255.0) as u8]),
-            );
-        }
-    }
-    image::DynamicImage::ImageRgba8(img)
+    image::load_from_memory(include_bytes!("../assets/rustpake.png"))
+        .unwrap_or_else(|_| image::DynamicImage::new_rgba8(1, 1))
 }
 
 /// Write a copy of this exe with rustpake's icon embedded (`rustpake --brand out.exe`, used by CI).

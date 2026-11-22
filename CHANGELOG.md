@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.0 — 2026-11-22
+- **Settings inside every app** (⋮ → Settings…, `Ctrl+,`): set, change or remove the PIN (the current PIN is required),
+  auto-lock time, start centred / maximized / hidden, pin on top, hide to tray, start with Windows, toolbar on/off,
+  floating or fixed style, toolbar size, reopen tabs, multiple accounts, new-tab page, other sites in browser,
+  right-click menu, DevTools, default zoom, user agent. PIN, lock time, pin on top and Windows start apply at once;
+  "Save & restart" applies the rest. "Edit JSON…" still opens the raw settings file.
+- **New rustpake icon**, embedded in rustpake.exe at build time (`assets/rustpake.ico`, `build.rs`), so Explorer,
+  the taskbar and shortcuts show it; also used for the manager window and as the fallback app icon
+
 ## v0.9.1 — 2026-11-22
 - New, clean address editor: one rounded field with a lock icon (green for https), placeholder, Enter hint, and small
   icon buttons for "use as new-tab page" (home), Go (→) and Cancel (✕) — no orange button or checkbox any more

@@ -1,0 +1,98 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#15171b;--card:#1d2026;--tx:#e9ebf0;--mut:#8d95a6;--line:#2c313a;--acc:#f08a2c;--err:#ff6b62;--ok:#3fb950;--in:#121418}
+@media (prefers-color-scheme:light){:root{--bg:#eef0f3;--card:#fff;--tx:#1d1f23;--mut:#666d7a;--line:#d9dce2;--in:#f6f7f9}}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13.5px "Segoe UI",system-ui,sans-serif}
+.top{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:14px 22px;background:var(--bg);border-bottom:1px solid var(--line)}
+.top h1{font-size:17px;margin:0;flex:1}.top small{color:var(--mut);font-weight:400;margin-left:6px}
+.wrap{max-width:860px;margin:0 auto;padding:18px 22px 90px;display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+.card h2{font-size:14px;margin:0 0 2px;display:flex;align-items:center;gap:8px}.card p.d{margin:0 0 12px;color:var(--mut);font-size:12.5px}
+.row{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
+.row .t{flex:1;min-width:0}.row .t b{font-weight:600;display:block}.row .t span{color:var(--mut);font-size:12px}
+.sw{position:relative;width:38px;height:22px;flex:none}.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;border-radius:11px;background:var(--line);transition:.15s;cursor:pointer}
+.sw i:before{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+i{background:var(--acc)}.sw input:checked+i:before{transform:translateX(16px)}
+input[type=text],input[type=password],input[type=number],select{width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--in);color:var(--tx);font:inherit;outline:none}
+input:focus,select:focus{border-color:var(--acc)}select.s{width:auto;min-width:150px}
+label.l{display:block;font-size:12px;color:var(--mut);margin:8px 0 4px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.st{font-size:12px;padding:3px 8px;border-radius:20px;background:var(--line);color:var(--mut)}.st.on{background:rgba(63,185,80,.15);color:var(--ok)}
+button{padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--tx);font:inherit;cursor:pointer}
+button:hover{border-color:var(--mut)}button.p{background:var(--acc);border-color:var(--acc);color:#141414;font-weight:600}
+button.dz{color:var(--err)}
+.bot{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:12px 22px;background:var(--bg);border-top:1px solid var(--line)}
+.msg{flex:1;font-size:12.5px;color:var(--mut)}.msg.err{color:var(--err)}.msg.ok{color:var(--ok)}
+.full{grid-column:1/-1}
+</style></head><body>
+<div class="top"><h1>Settings<small id="nm"></small></h1><button id="json" title="Open the settings file in Notepad">Edit JSON…</button><button id="x">Close</button></div>
+<div class="wrap">
+  <div class="card"><h2>🔒 PIN lock <span class="st" id="pst">Off</span></h2><p class="d">Ask for a PIN to open the app. Lock any time with Ctrl+Shift+L.</p>
+    <div id="curw"><label class="l">Current PIN (needed to change or remove it)</label><input id="cur" type="password" autocomplete="off"></div>
+    <div class="g2"><div><label class="l">New PIN</label><input id="p1" type="password" autocomplete="off" placeholder="4+ characters"></div>
+    <div><label class="l">Repeat new PIN</label><input id="p2" type="password" autocomplete="off"></div></div>
+    <label class="l">Lock again after unlocking</label><select id="lock_timeout">
+      <option value="5">5 minutes</option><option value="10">10 minutes</option><option value="30">30 minutes</option>
+      <option value="60">1 hour</option><option value="1440">1 day</option><option value="7200">5 days</option>
+      <option value="43200">30 days</option><option value="0">Never</option></select>
+    <div style="margin-top:10px" id="rmw"><button class="dz" id="rm" type="button">Remove PIN</button></div>
+  </div>
+  <div class="card"><h2>🪟 Window</h2><p class="d">How the app starts and behaves.</p>
+    <div class="row"><div class="t"><b>Start in the centre</b><span>Centred on the screen every launch</span></div><label class="sw"><input type="checkbox" id="center"><i></i></label></div>
+    <div class="row"><div class="t"><b>Start maximized</b></div><label class="sw"><input type="checkbox" id="maximized"><i></i></label></div>
+    <div class="row"><div class="t"><b>Pin on top</b><span>Stay above other windows</span></div><label class="sw"><input type="checkbox" id="always_on_top"><i></i></label></div>
+    <div class="row"><div class="t"><b>Hide to tray on close</b><span>Keeps running in the background</span></div><label class="sw"><input type="checkbox" id="tray"><i></i></label></div>
+    <div class="row"><div class="t"><b>Start hidden in tray</b></div><label class="sw"><input type="checkbox" id="start_hidden"><i></i></label></div>
+    <div class="row"><div class="t"><b>Start with Windows</b></div><label class="sw"><input type="checkbox" id="autostart"><i></i></label></div>
+  </div>
+  <div class="card"><h2>🧭 Toolbar &amp; tabs</h2><p class="d">Controls at the top of the window.</p>
+    <div class="row"><div class="t"><b>Toolbar</b></div><label class="sw"><input type="checkbox" id="toolbar"><i></i></label></div>
+    <div class="row"><div class="t"><b>Style</b><span>Floating appears at the top edge</span></div><select class="s" id="toolbar_style"><option value="hover">Floating (hover)</option><option value="bar">Fixed bar</option></select></div>
+    <div class="row"><div class="t"><b>Toolbar size</b></div><select class="s" id="toolbar_scale"><option value="0.85">Small</option><option value="1">Normal</option><option value="1.15">Large</option><option value="1.3">Extra large</option></select></div>
+    <div class="row"><div class="t"><b>Reopen tabs from last time</b></div><label class="sw"><input type="checkbox" id="restore_tabs"><i></i></label></div>
+    <div class="row"><div class="t"><b>Multiple accounts</b><span>👤+ tabs with a separate login</span></div><label class="sw"><input type="checkbox" id="multi_account"><i></i></label></div>
+    <label class="l">New tab page (＋)</label><input type="text" id="new_tab_url" placeholder="(the app's start page)">
+  </div>
+  <div class="card"><h2>🌐 Pages</h2><p class="d">How websites open and display.</p>
+    <div class="row"><div class="t"><b>Other sites in your browser</b><span>Links to other websites open outside</span></div><label class="sw"><input type="checkbox" id="external_links"><i></i></label></div>
+    <div class="row"><div class="t"><b>Disable right-click menu</b></div><label class="sw"><input type="checkbox" id="disable_context_menu"><i></i></label></div>
+    <div class="row"><div class="t"><b>DevTools</b><span>Ctrl+Shift+I</span></div><label class="sw"><input type="checkbox" id="devtools"><i></i></label></div>
+    <div class="row"><div class="t"><b>Default zoom</b></div><select class="s" id="zoom"><option value="0.75">75%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></div>
+    <label class="l">User agent (empty = default)</label><input type="text" id="user_agent" placeholder="e.g. a phone user agent for the mobile layout">
+  </div>
+</div>
+<div class="bot"><div class="msg" id="msg">Changes marked by a restart apply the next time the app opens.</div>
+  <button id="save">Save</button><button class="p" id="saver">Save &amp; restart</button></div>
+<script>
+const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
+const BOOLS = ['center','maximized','always_on_top','tray','start_hidden','autostart','toolbar','restore_tabs','multi_account','external_links','disable_context_menu','devtools'];
+const SELS = ['toolbar_style','toolbar_scale','zoom','lock_timeout'];
+let hasPin = false;
+function pick(sel, v) { const o = [...sel.options].find(o => Math.abs(parseFloat(o.value) - parseFloat(v)) < 1e-6 || o.value === String(v)); if (o) sel.value = o.value; else { const n = new Option(String(v), String(v)); sel.add(n); sel.value = n.value; } }
+function load(s) {
+  $('nm').textContent = '· ' + s.name; hasPin = s.has_pin;
+  BOOLS.forEach(k => $(k).checked = !!s[k]); SELS.forEach(k => pick($(k), s[k]));
+  $('new_tab_url').value = s.new_tab_url || ''; $('user_agent').value = s.user_agent || '';
+  $('cur').value = $('p1').value = $('p2').value = '';
+  $('pst').textContent = hasPin ? 'On' : 'Off'; $('pst').className = 'st' + (hasPin ? ' on' : '');
+  $('curw').style.display = $('rmw').style.display = hasPin ? '' : 'none';
+  msg('Changes marked by a restart apply the next time the app opens.', '');
+}
+function msg(t, c) { $('msg').textContent = t; $('msg').className = 'msg ' + (c || ''); }
+function done(ok, t) { msg(t, ok ? 'ok' : 'err'); }
+function collect(restart, removePin) {
+  const a = $('p1').value.trim(), b = $('p2').value.trim();
+  if (a || b) { if (a.length < 4) return msg('PIN needs at least 4 characters', 'err'); if (a !== b) return msg('New PINs do not match', 'err'); }
+  const o = { restart, remove_pin: !!removePin, pin: a, current: $('cur').value.trim() };
+  BOOLS.forEach(k => o[k] = $(k).checked); SELS.forEach(k => o[k] = k === 'toolbar_style' ? $(k).value : parseFloat($(k).value));
+  o.new_tab_url = $('new_tab_url').value.trim(); o.user_agent = $('user_agent').value.trim();
+  send('s_save:' + JSON.stringify(o));
+}
+$('save').onclick = () => collect(false);
+$('saver').onclick = () => collect(true);
+$('rm').onclick = () => collect(false, true);
+$('x').onclick = () => send('s_close');
+$('json').onclick = () => send('settings_json');
+document.addEventListener('keydown', e => { if (e.key === 'Escape') send('s_close'); });
+send('s_ready');
+</script></body></html>

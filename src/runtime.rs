@@ -183,6 +183,7 @@ enum Action {
     Autostart,
     Shortcut,
     Settings,
+    SettingsJson,
     Folder,
     ClearData,
     Quit,
@@ -989,6 +990,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut tabs: Vec<Tab> = vec![];
     let bar;
     let lock_view;
+    let set_view;
     {
         let c = Ctx {
             cfg: &cfg,
@@ -1061,6 +1063,21 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 });
             build_child(b, &window)?
         };
+        // In-app Settings screen (⋮ → Settings…): PIN, window, toolbar, pages.
+        set_view = {
+            let p = c.proxy.clone();
+            let b = base_builder(&mut web, &c)
+                .with_html(APP_SETTINGS_HTML)
+                .with_bounds(rect(0.0, 0.0, w, h))
+                .with_visible(false)
+                .with_ipc_handler(move |req| {
+                    let _ = p.send_event(UserEvent::Ipc {
+                        tab: None,
+                        msg: req.body().clone(),
+                    });
+                });
+            build_child(b, &window)?
+        };
     }
 
     // ---- menu (tray + ⋮ button) -------------------------------------------------------------
@@ -1103,7 +1120,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         None,
     );
     let m_shortcut = MenuItem::new("Create desktop shortcut", cfg!(windows), None);
-    let m_settings = MenuItem::new("Edit settings…\tCtrl+,", true, None);
+    let m_settings = MenuItem::new("Settings…\tCtrl+,", true, None);
     let m_folder = MenuItem::new("Open app folder", true, None);
     let m_clear = MenuItem::new("Clear data && log out", true, None);
     let m_lock = MenuItem::new("Lock now\tCtrl+Shift+L", true, None);
@@ -1211,6 +1228,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     LOCKED.store(locked, std::sync::atomic::Ordering::Relaxed);
     let mut unlocked_at = std::time::Instant::now();
     let mut lock_fails: u32 = 0;
+    // Current settings as shown in the in-app Settings screen (updated on save).
+    let mut live = serde_json::to_value(&cfg).unwrap_or_default();
+    if let Some(o) = live.as_object_mut() {
+        o.remove("icon_png");
+    }
     {
         let p = proxy.clone();
         std::thread::spawn(move || loop {
@@ -1266,6 +1288,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         layout(&window, &tabs, &bar, bar_h(fullscreen));
                         let (lw, lh) = win_size(&window);
                         let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
+                        let _ = set_view.set_bounds(rect(0.0, 0.0, lw, lh));
                         save_window(&state_file, &window, zoom);
                     }
                     WindowEvent::Moved(_) => save_window(&state_file, &window, zoom),
@@ -1579,6 +1602,88 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             }
                             "quit" if tab.is_none() => todo.push(Action::Quit),
                             "settings" => todo.push(Action::Settings),
+                            "settings_json" if tab.is_none() => todo.push(Action::SettingsJson),
+                            "s_ready" if tab.is_none() => {
+                                let mut st = live.clone();
+                                st["has_pin"] = pin.is_some().into();
+                                st["lock_timeout"] = lock_timeout.into();
+                                st["always_on_top"] = pinned.into();
+                                st["autostart"] = autostart_enabled(&cfg.name).into();
+                                st["lock_pin"] = serde_json::Value::Null;
+                                let _ = set_view.evaluate_script(&format!("load({st})"));
+                            }
+                            "s_close" if tab.is_none() => {
+                                let _ = set_view.set_visible(false);
+                                if !locked {
+                                    activate(&tabs, active);
+                                }
+                            }
+                            "s_save" if tab.is_none() && !locked => 'save: {
+                                let reply = |ok: bool, t: &str| {
+                                    let _ = set_view.evaluate_script(&format!(
+                                        "done({ok},{})",
+                                        serde_json::to_string(t).unwrap_or_default()
+                                    ));
+                                };
+                                let Ok(mut v) = serde_json::from_str::<serde_json::Value>(arg) else {
+                                    break 'save;
+                                };
+                                let new_pin = v["pin"].as_str().unwrap_or("").trim().to_string();
+                                let remove = v["remove_pin"].as_bool().unwrap_or(false);
+                                let current = v["current"].as_str().unwrap_or("").to_string();
+                                let restart_now = v["restart"].as_bool().unwrap_or(false);
+                                if (remove || !new_pin.is_empty())
+                                    && pin.is_some()
+                                    && pin.as_deref() != Some(crate::config::pin_hash(&current).as_str())
+                                {
+                                    reply(false, "Current PIN is wrong — nothing was changed");
+                                    break 'save;
+                                }
+                                if remove {
+                                    pin = None;
+                                } else if !new_pin.is_empty() {
+                                    pin = Some(crate::config::pin_hash(&new_pin));
+                                }
+                                let want_auto = v["autostart"].as_bool().unwrap_or(false);
+                                if want_auto != autostart_enabled(&cfg.name) {
+                                    set_autostart(&cfg.name, want_auto);
+                                    m_auto.set_checked(want_auto);
+                                }
+                                if let Some(o) = v.as_object_mut() {
+                                    for k in ["pin", "remove_pin", "current", "restart", "autostart"] {
+                                        o.remove(k);
+                                    }
+                                    for k in ["new_tab_url", "user_agent"] {
+                                        if o.get(k).and_then(|x| x.as_str()) == Some("") {
+                                            o.insert(k.into(), serde_json::Value::Null);
+                                        }
+                                    }
+                                    o.insert("lock_pin".into(), pin.clone().into());
+                                }
+                                lock_timeout = v["lock_timeout"].as_u64().unwrap_or(lock_timeout);
+                                unlocked_at = std::time::Instant::now();
+                                let top = v["always_on_top"].as_bool().unwrap_or(pinned);
+                                if top != pinned {
+                                    todo.push(Action::Pin);
+                                }
+                                if let (Some(l), Some(o)) = (live.as_object_mut(), v.as_object()) {
+                                    for (k, x) in o {
+                                        l.insert(k.clone(), x.clone());
+                                    }
+                                }
+                                match patch_settings(v) {
+                                    Ok(()) if restart_now => restart(),
+                                    Ok(()) => reply(
+                                        true,
+                                        if remove {
+                                            "✔ Saved — PIN removed"
+                                        } else {
+                                            "✔ Saved. PIN, lock time, pin on top and Windows start apply now; the rest after a restart"
+                                        },
+                                    ),
+                                    Err(e) => reply(false, &format!("Could not save: {e}")),
+                                }
+                            }
                             "menu" => {
                                 #[cfg(windows)]
                                 {
@@ -2006,7 +2111,20 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             crate::pack::create_shortcut(&exe, &cfg.name);
                         }
                     }
-                    Action::Settings => open_settings(settings.as_deref()),
+                    Action::SettingsJson => open_settings(settings.as_deref()),
+                    Action::Settings => {
+                        if !locked {
+                            let (lw, lh) = win_size(&window);
+                            let _ = set_view.set_bounds(rect(0.0, 0.0, lw, lh));
+                            for t in &tabs {
+                                let _ = t.view.set_visible(false);
+                            }
+                            let _ = set_view.set_visible(true);
+                            raise(&set_view);
+                            let _ = set_view.focus();
+                            let _ = set_view.evaluate_script("send('s_ready')");
+                        }
+                    }
                     Action::Folder => open_external(&app_dir),
                     Action::ClearData => {
                         let _ = std::fs::write(data_dir.join(".clear"), b"1");
@@ -2026,6 +2144,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             for (w, _) in &popups {
                                 w.set_visible(false);
                             }
+                            let _ = set_view.set_visible(false);
                             let (lw, lh) = win_size(&window);
                             let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
                             let _ = lock_view.set_visible(true);
@@ -2132,6 +2251,8 @@ fn todo_lock_settings(
         serde_json::to_string(name).unwrap_or_default()
     ));
 }
+
+const APP_SETTINGS_HTML: &str = include_str!("app_settings.html");
 
 const LOCK_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
 :root{--bg:#15171b;--card:#1e2127;--tx:#e9ebf0;--mut:#8d95a6;--line:#2c313a;--acc:#f08a2c;--err:#ff6b62;--ok:#3fb950}
