@@ -66,6 +66,8 @@ pub struct AppConfig {
     pub multi_account: bool,
     /// PIN lock: sha256 of the PIN (see `pin_hash`). None = no lock.
     pub lock_pin: Option<String>,
+    /// Number of characters in the PIN (0 = unknown): the lock screen unlocks as soon as it is typed.
+    pub lock_pin_len: usize,
     /// Lock again this many minutes after unlocking. 0 = never (only on start / Ctrl+Shift+L).
     pub lock_timeout: u64,
     /// Keyboard shortcut overrides: action → "Ctrl+T / Ctrl+N" ("" = no shortcut). See runtime::KEYS.
@@ -114,6 +116,7 @@ impl Default for AppConfig {
             center: false,
             multi_account: true,
             lock_pin: None,
+            lock_pin_len: 0,
             lock_timeout: 30,
             shortcuts: Default::default(),
             icon_png: None,

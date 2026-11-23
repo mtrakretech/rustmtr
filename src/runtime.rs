@@ -1207,7 +1207,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         lock_view = {
             let p = c.proxy.clone();
             let b = base_builder(&mut web, &c)
-                .with_html(LOCK_HTML)
+                .with_html(LOCK_HTML.replace("/*PINLEN*/0", &cfg.lock_pin_len.to_string()))
                 .with_bounds(rect(0.0, 0.0, w, h))
                 .with_visible(cfg.lock_pin.is_some())
                 .with_ipc_handler(move |req| {
@@ -1378,6 +1378,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut manage_status = String::new();
     let mut bar_gen: u64 = 0;
     let mut pin = cfg.lock_pin.clone().filter(|p| !p.is_empty());
+    let mut pin_len = cfg.lock_pin_len;
     let mut lock_timeout = cfg.lock_timeout;
     let mut locked = pin.is_some();
     LOCKED.store(locked, std::sync::atomic::Ordering::Relaxed);
@@ -1801,16 +1802,17 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 if let Ok(sp) = serde_json::from_str::<SetPin>(arg) {
                                     if !sp.pin.trim().is_empty() {
                                         pin = Some(crate::config::pin_hash(&sp.pin));
+                                        pin_len = sp.pin.trim().chars().count();
                                     }
                                     lock_timeout = sp.timeout;
                                     unlocked_at = std::time::Instant::now();
-                                    let _ = patch_settings(serde_json::json!({ "lock_pin": pin, "lock_timeout": lock_timeout }));
+                                    let _ = patch_settings(serde_json::json!({ "lock_pin": pin, "lock_pin_len": pin_len, "lock_timeout": lock_timeout }));
                                     let _ = lock_view.evaluate_script("saved()");
                                 }
                             }
                             "removepin" if tab.is_none() && !locked => {
                                 pin = None;
-                                let _ = patch_settings(serde_json::json!({ "lock_pin": null }));
+                                let _ = patch_settings(serde_json::json!({ "lock_pin": null, "lock_pin_len": 0 }));
                                 let _ = lock_view.evaluate_script("saved()");
                             }
                             "l_close" if tab.is_none() && !locked => {
@@ -1862,8 +1864,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 if remove {
                                     pin = None;
+                                    pin_len = 0;
                                 } else if !new_pin.is_empty() {
                                     pin = Some(crate::config::pin_hash(&new_pin));
+                                    pin_len = new_pin.chars().count();
                                 }
                                 let want_auto = v["autostart"].as_bool().unwrap_or(false);
                                 if want_auto != autostart_enabled(&cfg.name) {
@@ -1880,6 +1884,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                         }
                                     }
                                     o.insert("lock_pin".into(), pin.clone().into());
+                                    o.insert("lock_pin_len".into(), pin_len.into());
                                 }
                                 lock_timeout = v["lock_timeout"].as_u64().unwrap_or(lock_timeout);
                                 unlocked_at = std::time::Instant::now();
@@ -2412,7 +2417,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             raise(&lock_view);
                             let _ = lock_view.focus();
                             let _ = lock_view.evaluate_script(&format!(
-                                "show('unlock',true,{lock_timeout},{})",
+                                "pinLen={pin_len};show('unlock',true,{lock_timeout},{})",
                                 serde_json::to_string(&cfg.name).unwrap_or_default()
                             ));
                         } else {
@@ -2551,7 +2556,7 @@ button.p{background:var(--acc);border-color:var(--acc);color:#141414;font-weight
   <div class="msg" id="smsg"></div></div>
 </div></div><script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
-let hasPin = false;
+let hasPin = false, pinLen = /*PINLEN*/0;
 function show(mode, has, timeout, name) {
   hasPin = has;
   $('unlock').classList.toggle('hide', mode !== 'unlock'); $('set').classList.toggle('hide', mode !== 'set');
@@ -2576,6 +2581,8 @@ $('ueye').onclick = () => {
   $('ueye').innerHTML = show ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.4-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>' : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   $('ueye').title = show ? 'Hide PIN' : 'Show PIN'; i.focus();
 };
+// PIN complete → unlock without pressing Enter (length saved with the PIN).
+$('upin').addEventListener('input', () => { const v = $('upin').value.trim(); if (pinLen > 0 && v.length === pinLen) send('unlock:' + v); });
 $('uf').onsubmit = e => { e.preventDefault(); const v = $('upin').value.trim(); if (v) send('unlock:' + v); };
 $('sf').onsubmit = e => {
   e.preventDefault(); const a = $('p1').value.trim(), b = $('p2').value.trim(); $('smsg').className = 'msg err';

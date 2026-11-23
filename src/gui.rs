@@ -367,6 +367,7 @@ fn do_build(r: Req) -> Result<(Vec<PathBuf>, Vec<String>), String> {
         center: r.center,
         multi_account: r.multi_account,
         lock_pin: (!r.lock_pin.trim().is_empty()).then(|| crate::config::pin_hash(&r.lock_pin)),
+        lock_pin_len: r.lock_pin.trim().chars().count(),
         lock_timeout: r.lock_timeout,
         portable: r.portable,
         extensions: lines(&r.extensions),

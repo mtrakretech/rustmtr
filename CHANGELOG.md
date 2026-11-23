@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.3 — 2026-11-23
+- PIN lock unlocks by itself as soon as the full PIN is typed (no Enter needed). Works for PINs set or
+  changed from this version on; older PINs still use Enter until you set the PIN again
+
 ## v1.0.2 — 2026-11-23
 - **Ctrl + mouse wheel zooms** smoothly in and out on every website (also touchpad pinch); the toolbar % updates
   and the zoom is remembered like Ctrl+/-

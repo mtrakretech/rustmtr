@@ -115,7 +115,11 @@ pub fn cli() -> Result<(), String> {
             "--devtools" => cfg.devtools = true,
             "--center" => cfg.center = true,
             "--no-multi-account" => cfg.multi_account = false,
-            "--pin" => cfg.lock_pin = Some(crate::config::pin_hash(&val(&a)?)),
+            "--pin" => {
+                let p = val(&a)?;
+                cfg.lock_pin_len = p.trim().chars().count();
+                cfg.lock_pin = Some(crate::config::pin_hash(&p));
+            }
             "--lock-timeout" => {
                 cfg.lock_timeout = val(&a)?
                     .parse()
