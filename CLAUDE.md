@@ -7,7 +7,9 @@ Owner: MTR. Main target: **Windows 10/11**. Local checkout: `E:\rustmtr\rustmtr`
 - `git pull` before working. Commit small, focused fixes and push to `main`. Releases = tag `vX.Y.Z` → GitHub Actions
   builds and publishes `rustpake.exe`, `rustpake-setup.msi` (WiX v5, `installer/rustpake.wxs`),
   `rustpake-portable.zip` (+ `rustpake.portable` marker) and `Telegram.zip`.
-- After every release's CI finishes, download its assets to `E:ustmtreleasesX.Y.Z\`
+- After every release's CI finishes, download its assets to `E:
+ustmtr
+eleasesX.Y.Z\`
   (`gh release download vX.Y.Z -R mtrakretech/rustmtr --clobber`).
 - Bump `version` in `Cargo.toml` + add a `CHANGELOG.md` entry for every release.
 - `cargo build --release` must have **0 warnings**; `cargo test` must pass; `cargo fmt`.
