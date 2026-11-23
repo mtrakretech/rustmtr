@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.2 — 2026-11-23
+- **Ctrl + mouse wheel zooms** smoothly in and out on every website (also touchpad pinch); the toolbar % updates
+  and the zoom is remembered like Ctrl+/-
+
 ## v1.0.1 — 2026-11-22
 - Portable zip always keeps apps next to `rustpake.exe`, even on a PC that already has `C:\mtrrust`
 

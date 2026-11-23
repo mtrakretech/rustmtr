@@ -450,6 +450,7 @@ const TAB_CMDS: &[&str] = &[
     "zoom_in",
     "zoom_out",
     "zoom_reset",
+    "zoom_by",
     "devtools",
     "pin",
     "settings",
@@ -522,6 +523,13 @@ const PAGE_JS: &str = r#"
   };
   setInterval(report, 1000);
 
+  // Ctrl + mouse wheel / touchpad pinch → smooth zoom (small steps, batched per frame).
+  let zAcc = 0, zRaf = 0;
+  window.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return; e.preventDefault();
+    zAcc += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    if (!zRaf) zRaf = requestAnimationFrame(() => { zRaf = 0; const d = zAcc; zAcc = 0; if (d) send('zoom_by:' + (-d / 1000).toFixed(4)); });
+  }, { passive: false, capture: true });
   // Mouse at the top edge -> show the floating toolbar.
   let hv = 0;
   window.addEventListener('mousemove', (e) => { if (e.clientY < 8 && !e.buttons && Date.now() - hv > 400) { hv = Date.now(); send('hover'); } }, true);
@@ -1955,10 +1963,15 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     }
                                 }
                             }
-                            "zoom_in" | "zoom_out" | "zoom_reset" => {
+                            "zoom_in" | "zoom_out" | "zoom_reset" | "zoom_by" => {
                                 zoom = match cmd {
                                     "zoom_in" => (zoom + 0.1).min(3.0),
                                     "zoom_out" => (zoom - 0.1).max(0.3),
+                                    "zoom_by" => {
+                                        let d = arg.parse::<f64>().ok().filter(|d| d.is_finite()).unwrap_or(0.0).clamp(-0.5, 0.5);
+                                        // multiplicative, so steps feel even at any zoom level
+                                        (zoom * (1.0 + d)).clamp(0.3, 3.0)
+                                    }
                                     _ => 1.0,
                                 };
                                 for t in &tabs {
