@@ -42,12 +42,12 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           dist/rustpake-linux-x86_64 https://example.com --name Example -o lintest
           test -x lintest/Example/Example && test -f lintest/Example/Example.json
-          xvfb-run -a lintest/Example/Example &
+          xvfb-run -a lintest/Example/Example > app.log 2>&1 &
           sleep 15
           pgrep -x Example >/dev/null || { echo "app exited early"; cat lintest/Example/data/*.log 2>/dev/null; exit 1; }
           pkill -x Example || true
           wait || true
-          ls -la lintest/Example lintest/Example/data || true
+          cat app.log; ls -la lintest/Example/data || true
           test -f lintest/Example/data/session.json
           echo "OK: Linux app ran; profile stored inside its own folder"
       - uses: actions/upload-artifact@v4
