@@ -526,6 +526,11 @@ pub fn update_app(exe: &std::path::Path) -> Result<(), String> {
     // Write next to it then swap, so a failure never leaves a broken exe.
     let tmp = exe.with_extension("rpnew");
     std::fs::write(&tmp, &program).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
     std::fs::rename(&tmp, exe).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("{e} — is the app running? Quit it first (tray → Quit)")

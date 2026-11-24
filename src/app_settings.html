@@ -1,5 +1,6 @@
 <!doctype html><html><head><meta charset="utf-8"><style>
 :root{--bg:#15171b;--card:#1d2026;--tx:#e9ebf0;--mut:#8d95a6;--line:#2c313a;--acc:#f08a2c;--err:#ff6b62;--ok:#3fb950;--in:#121418}
+:root{color-scheme:light dark}
 @media (prefers-color-scheme:light){:root{--bg:#eef0f3;--card:#fff;--tx:#1d1f23;--mut:#666d7a;--line:#d9dce2;--in:#f6f7f9}}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13.5px "Segoe UI",system-ui,sans-serif}
 .top{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:14px 22px;background:var(--bg);border-bottom:1px solid var(--line)}
@@ -14,6 +15,12 @@
 .sw i:before{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
 .sw input:checked+i{background:var(--acc)}.sw input:checked+i:before{transform:translateX(16px)}
 input[type=text],input[type=password],input[type=number],select{width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);background:var(--in);color:var(--tx);font:inherit;outline:none}
+/* Own look for dropdowns / number boxes: WebKitGTK (Linux) otherwise draws light native GTK widgets */
+select{-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right .75rem center;padding-right:2rem;cursor:pointer}
+select option{background:var(--in);color:var(--tx)}
+input[type=number]{-webkit-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+
 input:focus,select:focus{border-color:var(--acc)}
 input::-ms-reveal,input::-ms-clear{display:none}select.s{width:auto;min-width:150px}
 label.l{display:block;font-size:12px;color:var(--mut);margin:8px 0 4px}

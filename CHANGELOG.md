@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.1 — 2026-11-24
+- Linux: the page fills the whole window again after resize / maximize (no grey strip at the bottom)
+- Linux: the floating toolbar appears at the top edge, hides when the mouse leaves, shows above new tabs
+  and is transparent around the pill (toolbar, lock and settings sit in their own top layer)
+- Linux: the Settings screen no longer shows over the page at startup; the PIN lock shows and unlocks correctly
+- Linux: windows open centred at the right size; updating an app keeps it executable
+- Toolbar also hides when the mouse goes back into the page (all platforms)
+- Dark dropdowns and number boxes in the manager and Settings (no light system widgets);
+  Linux wording ("Start on login", "desktop app", extensions are Windows-only)
+
 ## v1.1.0 — 2026-11-24
 - **Linux / Ubuntu support**: new `rustpake-linux-x86_64` download, with the manager, packing, tabs, toolbar, ⋮ menu, tray,
   PIN lock, settings and multiple accounts all working (WebKitGTK)

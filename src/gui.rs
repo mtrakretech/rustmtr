@@ -588,7 +588,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(&event_loop)?;
 
-    let html = PAGE
+    let page = if cfg!(windows) {
+        PAGE.to_string()
+    } else {
+        PAGE.replace("fast Windows app", "fast desktop app")
+            .replace("Start with Windows", "Start on login")
+            .replace(
+                "Click to add from your library, or paste Chro",
+                "Windows only — ignored on Linux (WebKitGTK has no extension support). Click to add from your library, or paste Chro",
+            )
+    };
+    let html = page
         .replace(
             "{{OUT}}",
             // Goes into an HTML attribute (value="…"), not a JS string: HTML-escape only.

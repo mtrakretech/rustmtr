@@ -71,8 +71,50 @@ fn raise(view: &WebView) {
             );
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        // WebKitWebView has its own GdkWindow: raising it puts it above its siblings for both
+        // drawing and input (re-adding the widget to the GtkFixed would unrealize the page).
+        use gtk::prelude::*;
+        use wry::WebViewExtUnix;
+        if let Some(gw) = view.webview().window() {
+            gw.raise();
+        }
+    }
+    #[cfg(target_os = "macos")]
     let _ = view;
+}
+
+/// Show / hide a child WebView. On Linux the views are `no_show_all` (so the window's show_all
+/// can't reveal hidden overlays), which also blocks wry's set_visible(true) → show it directly.
+fn vis(view: &WebView, on: bool) {
+    let _ = view.set_visible(on);
+    #[cfg(target_os = "linux")]
+    if on {
+        use gtk::prelude::*;
+        use wry::WebViewExtUnix;
+        view.webview().show();
+    }
+}
+
+/// Position / size a child WebView. On Linux wry's set_bounds only does a one-off size_allocate,
+/// so the next GTK layout snaps the view back to its first size (grey strip, toolbar in the wrong
+/// place): also move it inside its GtkFixed and change its size request.
+fn place(view: &WebView, r: Rect) {
+    let _ = view.set_bounds(r);
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        use wry::WebViewExtUnix;
+        let w = view.webview();
+        let sf = w.scale_factor() as f64;
+        let (x, y): (i32, i32) = r.position.to_logical::<i32>(sf).into();
+        let (cw, ch): (i32, i32) = r.size.to_logical::<i32>(sf).into();
+        if let Some(fixed) = w.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok()) {
+            fixed.move_(&w, x, y);
+        }
+        w.set_size_request(cw.max(1), ch.max(1));
+    }
 }
 
 /// Toolbar height in logical pixels.
@@ -529,6 +571,7 @@ const TAB_CMDS: &[&str] = &[
     "nexttab",
     "prevtab",
     "hover",
+    "unhover",
     "lock",
     "newaccount",
     "reopentab",
@@ -600,7 +643,13 @@ const PAGE_JS: &str = r#"
   }, { passive: false, capture: true });
   // Mouse at the top edge -> show the floating toolbar.
   let hv = 0;
-  window.addEventListener('mousemove', (e) => { if (e.clientY < 8 && !e.buttons && Date.now() - hv > 400) { hv = Date.now(); send('hover'); } }, true);
+  // Back in the page well below the toolbar → hide it (the toolbar's own mouseleave can be missed
+  // when the pointer never entered it, e.g. a fast move on Linux/WebKitGTK).
+  let shown = false;
+  window.addEventListener('mousemove', (e) => {
+    if (e.clientY < 8 && !e.buttons && Date.now() - hv > 400) { hv = Date.now(); shown = true; send('hover'); }
+    else if (shown && e.clientY > 90) { shown = false; send('unhover'); }
+  }, true);
   window.addEventListener('load', report);
 
   // Middle-click / Ctrl+click on a link → new tab.
@@ -714,7 +763,7 @@ $('tabs').addEventListener('wheel', e => { if (Math.abs(e.deltaY) > Math.abs(e.d
 new MutationObserver(() => { const t = document.querySelector('.tab.on'); if (t) t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }).observe($('tabs'), { childList: true });
 function setHover(h) { hoverMode = h; document.body.classList.toggle('hover', h); document.documentElement.classList.toggle('hover', h); }
 // Floating toolbar intro / outro animation (the window hides the view after the outro).
-function intro() { if (document.body.classList.contains('in')) return; void document.body.offsetWidth; requestAnimationFrame(() => document.body.classList.add('in')); }
+function intro() { if (document.body.classList.contains('in')) return; void document.body.offsetWidth; const go = () => document.body.classList.add('in'); requestAnimationFrame(go); setTimeout(go, 50); }
 function outro() { document.body.classList.remove('in'); }
 const editing = () => document.querySelector('.bar').classList.contains('editing');
 document.documentElement.addEventListener('mouseleave', () => { if (hoverMode && !editing()) send('unhover'); });
@@ -892,29 +941,61 @@ fn base_builder<'a>(web: &'a mut WebContext, c: &Ctx) -> WebViewBuilder<'a> {
 }
 
 fn build_child(b: WebViewBuilder, window: &Window) -> wry::Result<WebView> {
+    build_child_layer(b, window, false)
+}
+
+/// `top` = toolbar / lock / settings: always drawn above the tabs, even tabs opened later.
+fn build_child_layer(b: WebViewBuilder, window: &Window, top: bool) -> wry::Result<WebView> {
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = top;
         b.build_as_child(window)
     }
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::*;
         use tao::platform::unix::WindowExtUnix;
-        use wry::WebViewBuilderExtUnix;
-        // Tabs, toolbar and overlays are positioned with set_bounds: wry only honours bounds
-        // inside a gtk::Fixed, so every window gets one (created once, filling the window).
+        use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
+        // Views are positioned with set_bounds, which wry only honours inside a gtk::Fixed.
+        // Two layers in a gtk::Overlay: tabs below; toolbar + overlays above. GtkFixed paints
+        // children in the order they were added, so one layer would put new tabs over the bar.
+        // The top layer passes input through where it has no view.
         let vbox = window.default_vbox().unwrap();
-        let fixed = vbox
+        let existing = vbox
             .children()
             .into_iter()
-            .find_map(|w| w.downcast::<gtk::Fixed>().ok())
-            .unwrap_or_else(|| {
-                let f = gtk::Fixed::new();
-                vbox.pack_start(&f, true, true, 0);
-                f.show_all();
-                f
-            });
-        b.build_gtk(&fixed)
+            .find_map(|w| w.downcast::<gtk::ScrolledWindow>().ok())
+            .and_then(|sw| sw.child())
+            .and_then(|vp| vp.downcast::<gtk::Viewport>().ok())
+            .and_then(|vp| vp.child())
+            .and_then(|o| o.downcast::<gtk::Overlay>().ok());
+        let overlay = existing.unwrap_or_else(|| {
+            // ScrolledWindow with External policy: the window can shrink below the
+            // views' current size (a bare GtkFixed would force its children's size on it).
+            let sw = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+            sw.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+            let o = gtk::Overlay::new();
+            o.add(&gtk::Fixed::new());
+            let upper = gtk::Fixed::new();
+            o.add_overlay(&upper);
+            o.set_overlay_pass_through(&upper, true);
+            sw.add(&o);
+            vbox.pack_start(&sw, true, true, 0);
+            sw.show_all();
+            o
+        });
+        let base = overlay.child();
+        let fixed = overlay
+            .children()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Fixed>().ok())
+            .find(|f| (f.upcast_ref::<gtk::Widget>() != base.as_ref().unwrap()) == top)
+            .expect("rustpake layer");
+        let v = b.build_gtk(&fixed)?;
+        // tao's window.set_visible(true) calls show_all(), which would reveal hidden views
+        // (settings / lock overlays, inactive tabs). Only explicit set_visible shows them.
+        v.webview().set_no_show_all(true);
+        Ok(v)
     }
 }
 
@@ -1046,7 +1127,7 @@ fn make_bar(web: &mut WebContext, window: &Window, c: &Ctx, bounds: Rect) -> wry
                 msg: req.body().clone(),
             });
         });
-    build_child(b, window)
+    build_child_layer(b, window, true)
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -1188,7 +1269,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 .current_monitor()
                 .or_else(|| window.primary_monitor())
             {
-                let (p, s, ws) = (m.position(), m.size(), window.outer_size());
+                let (p, s) = (m.position(), m.size());
+                // GTK reports 0×0 until the window is shown: fall back to the size we asked for.
+                let mut ws = window.outer_size();
+                if ws.width < 50 || ws.height < 50 {
+                    ws = if state.width >= 200 && state.height >= 150 {
+                        PhysicalSize::new(state.width, state.height)
+                    } else {
+                        LogicalSize::new(cfg.width, cfg.height).to_physical(m.scale_factor())
+                    };
+                }
                 let w = ws.width.min(s.width);
                 let h = ws.height.min(s.height);
                 window.set_inner_size(PhysicalSize::new(w, h));
@@ -1279,7 +1369,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             let _ = view.zoom(state.zoom);
             if i != active || cfg.lock_pin.is_some() {
-                let _ = view.set_visible(false);
+                vis(&view, false);
             }
             tabs.push(Tab {
                 id: next_id,
@@ -1307,7 +1397,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         };
         if fullscreen || hover_mode() || cfg.lock_pin.is_some() {
             if let Some(b) = &bar {
-                let _ = b.set_visible(false);
+                vis(&b, false);
             }
         }
         lock_view = {
@@ -1322,13 +1412,17 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         msg: req.body().clone(),
                     });
                 });
-            build_child(b, &window)?
+            build_child_layer(b, &window, true)?
         };
         // In-app Settings screen (⋮ → Settings…): PIN, window, toolbar, pages.
         set_view = {
             let p = c.proxy.clone();
             let b = base_builder(&mut web, &c)
-                .with_html(APP_SETTINGS_HTML)
+                .with_html(if cfg!(windows) {
+                    APP_SETTINGS_HTML.to_string()
+                } else {
+                    APP_SETTINGS_HTML.replace("Start with Windows", "Start on login")
+                })
                 .with_bounds(rect(0.0, 0.0, w, h))
                 .with_visible(false)
                 .with_ipc_handler(move |req| {
@@ -1337,7 +1431,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         msg: req.body().clone(),
                     });
                 });
-            build_child(b, &window)?
+            build_child_layer(b, &window, true)?
         };
     }
 
@@ -1538,7 +1632,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     WindowEvent::Resized(_) => {
                         if let Some((w, v)) = popups.iter().chain(manage.iter()).find(|(w, _)| w.id() == window_id) {
                             let (pw, ph) = win_size(w);
-                            let _ = v.set_bounds(rect(0.0, 0.0, pw, ph));
+                            place(&v, rect(0.0, 0.0, pw, ph));
                         }
                     }
                     _ => {}
@@ -1555,8 +1649,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                         layout(&window, &tabs, &bar, bar_h(fullscreen));
                         let (lw, lh) = win_size(&window);
-                        let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
-                        let _ = set_view.set_bounds(rect(0.0, 0.0, lw, lh));
+                        place(&lock_view, rect(0.0, 0.0, lw, lh));
+                        place(&set_view, rect(0.0, 0.0, lw, lh));
                         save_window(&state_file, &window, zoom);
                     }
                     WindowEvent::Moved(_) => save_window(&state_file, &window, zoom),
@@ -1612,7 +1706,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 if !locked {
                                     activate(&tabs, active);
                                 } else if let Some(t) = tabs.last() {
-                                    let _ = t.view.set_visible(false);
+                                    vis(&t.view, false);
                                 }
                                 render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                                 save_session(&session_file, &cfg, &tabs, active);
@@ -1626,6 +1720,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     UserEvent::Ipc { tab, msg } => {
                         let (cmd, arg) = msg.split_once(':').unwrap_or((msg.as_str(), ""));
+                        if std::env::var_os("RUSTPAKE_TRACE").is_some() { eprintln!("ipc {tab:?} {msg}"); }
                         // Web pages can call window.ipc too: they only get the page shortcuts
                         // (never settings, extensions, navigation of other tabs, etc.).
                         if tab.is_some() && !TAB_CMDS.contains(&cmd) {
@@ -1796,7 +1891,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(b) = &bar {
                                 if hover_mode() {
                                     bar_gen += 1;
-                                    let _ = b.set_visible(true);
+                                    vis(&b, true);
                                     raise(b);
                                     let _ = b.evaluate_script("intro()");
                                 }
@@ -1834,8 +1929,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             bar_gen += 1;
                             if let Some(b) = &bar {
                                 let (w, _) = win_size(&window);
-                                let _ = b.set_bounds(pill_rect(w));
-                                let _ = b.set_visible(true);
+                                place(&b, pill_rect(w));
+                                vis(&b, true);
                                 raise(b);
                                 let _ = b.evaluate_script("intro()");
                             }
@@ -1892,10 +1987,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                                     lock_fails = 0;
                                     unlocked_at = std::time::Instant::now();
-                                    let _ = lock_view.set_visible(false);
+                                    vis(&lock_view, false);
                                     activate(&tabs, active);
                                     if let Some(b) = &bar {
-                                        let _ = b.set_visible(!hover_mode() && !fullscreen);
+                                        vis(&b, !hover_mode() && !fullscreen);
                                     }
                                     layout(&window, &tabs, &bar, bar_h(fullscreen));
                                 } else {
@@ -1926,7 +2021,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 let _ = lock_view.evaluate_script("saved()");
                             }
                             "l_close" if tab.is_none() && !locked => {
-                                let _ = lock_view.set_visible(false);
+                                vis(&lock_view, false);
                                 activate(&tabs, active);
                             }
                             "quit" if tab.is_none() => todo.push(Action::Quit),
@@ -1946,7 +2041,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 let _ = set_view.evaluate_script(&format!("load({st})"));
                             }
                             "s_close" if tab.is_none() => {
-                                let _ = set_view.set_visible(false);
+                                vis(&set_view, false);
                                 if !locked {
                                     activate(&tabs, active);
                                 }
@@ -2033,7 +2128,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                         if remove {
                                             "✔ Saved — PIN removed"
                                         } else {
-                                            "✔ Saved. PIN, lock time, pin on top and Windows start apply now; the rest after a restart"
+                                            "✔ Saved. PIN, lock time, pin on top and start-on-login apply now; the rest after a restart"
                                         },
                                     ),
                                     Err(e) => reply(false, &format!("Could not save: {e}")),
@@ -2166,9 +2261,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 UserEvent::HideBarNow(g) => {
+                    if std::env::var_os("RUSTPAKE_TRACE").is_some() { eprintln!("hidebarnow {g} {bar_gen}"); }
                     if g == bar_gen {
                         if let Some(b) = &bar {
-                            let _ = b.set_visible(false);
+                            vis(&b, false);
                         }
                     }
                 }
@@ -2479,11 +2575,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     Action::Settings => {
                         if !locked {
                             let (lw, lh) = win_size(&window);
-                            let _ = set_view.set_bounds(rect(0.0, 0.0, lw, lh));
+                            place(&set_view, rect(0.0, 0.0, lw, lh));
                             for t in &tabs {
-                                let _ = t.view.set_visible(false);
+                                vis(&t.view, false);
                             }
-                            let _ = set_view.set_visible(true);
+                            vis(&set_view, true);
                             raise(&set_view);
                             let _ = set_view.focus();
                             let _ = set_view.evaluate_script("send('s_ready')");
@@ -2500,18 +2596,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             LOCKED.store(true, std::sync::atomic::Ordering::Relaxed);
                             window.set_title(&cfg.name);
                             for t in &tabs {
-                                let _ = t.view.set_visible(false);
+                                vis(&t.view, false);
                             }
                             if let Some(b) = &bar {
-                                let _ = b.set_visible(false);
+                                vis(&b, false);
                             }
                             for (w, _) in &popups {
                                 w.set_visible(false);
                             }
-                            let _ = set_view.set_visible(false);
+                            vis(&set_view, false);
                             let (lw, lh) = win_size(&window);
-                            let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
-                            let _ = lock_view.set_visible(true);
+                            place(&lock_view, rect(0.0, 0.0, lw, lh));
+                            vis(&lock_view, true);
                             raise(&lock_view);
                             let _ = lock_view.focus();
                             let _ = lock_view.evaluate_script(&format!(
@@ -2606,8 +2702,8 @@ fn todo_lock_settings(
     timeout: u64,
 ) {
     let (lw, lh) = win_size(window);
-    let _ = lock_view.set_bounds(rect(0.0, 0.0, lw, lh));
-    let _ = lock_view.set_visible(true);
+    place(&lock_view, rect(0.0, 0.0, lw, lh));
+    vis(&lock_view, true);
     raise(lock_view);
     let _ = lock_view.focus();
     let _ = lock_view.evaluate_script(&format!(
@@ -2699,20 +2795,20 @@ fn layout(window: &Window, tabs: &[Tab], bar: &Option<WebView>, top: f64) {
     let (w, h) = win_size(window);
     if let Some(b) = bar {
         if hover_mode() {
-            let _ = b.set_bounds(pill_rect(w));
+            place(&b, pill_rect(w));
         } else {
-            let _ = b.set_visible(top > 0.0);
-            let _ = b.set_bounds(rect(0.0, 0.0, w, bar_height()));
+            vis(&b, top > 0.0);
+            place(&b, rect(0.0, 0.0, w, bar_height()));
         }
     }
     for t in tabs {
-        let _ = t.view.set_bounds(rect(0.0, top, w, h - top));
+        place(&t.view, rect(0.0, top, w, h - top));
     }
 }
 
 fn activate(tabs: &[Tab], i: usize) {
     for (j, t) in tabs.iter().enumerate() {
-        let _ = t.view.set_visible(j == i);
+        vis(&t.view, j == i);
     }
     if let Some(t) = tabs.get(i) {
         let _ = t.view.focus();
@@ -2732,7 +2828,7 @@ fn render(
         && hover_mode()
     {
         if let Some(b) = bar {
-            let _ = b.set_bounds(pill_rect(win_size(window).0));
+            place(&b, pill_rect(win_size(window).0));
         }
     }
     if let Some(b) = bar {
