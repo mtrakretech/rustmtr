@@ -67,6 +67,8 @@ Builds natively on Ubuntu (dual boot; checkout `~/Projects/rustmtr/rustmtr`). We
 - `wv2.rs` (extensions) is Windows-only; editpe is a Windows-only dependency.
 - Wayland: tao `inner_size` includes CSD (title bar + shadow) → `win_size` uses the GTK content allocation;
   a size-allocate hook sends `UserEvent::Relayout`. Two layers in a `gtk::Overlay` (tabs / bar+overlays).
+- Linux runs apps with `GDK_BACKEND=x11` (XWayland, set in main.rs) so pin / positions work; WebKitGTK can't
+  show sibling views through a transparent one → the bar is a solid pill (`html.solid`) faded with GTK opacity (`fade`).
 - Test hooks: `RUSTPAKE_TRACE=1` (IPC + GTK widget tree on stderr), `RUSTPAKE_SHOWBAR=1` (show the floating
   toolbar at start). Visual tests: `Xvfb :77` + `xdotool` + `import` with `GDK_BACKEND=x11`; real Wayland
   screenshots via the xdg-desktop-portal Screenshot call (non-interactive).

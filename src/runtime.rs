@@ -46,8 +46,45 @@ fn pill_rect(w: f64) -> Rect {
         ((w - pw) / 2.0).max(0.0),
         5.0,
         pw,
-        bar_height() + 8.0 * ui_scale(),
+        if cfg!(target_os = "linux") {
+            bar_height()
+        } else {
+            bar_height() + 8.0 * ui_scale()
+        },
     )
+}
+
+/// Linux: fade a view in / out with GTK widget opacity (~160 ms). Newer fades cancel older ones.
+#[cfg(target_os = "linux")]
+fn fade(view: &WebView, show: bool) {
+    use gtk::prelude::*;
+    use wry::WebViewExtUnix;
+    thread_local!(static GEN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+    let g = GEN.with(|c| {
+        c.set(c.get().wrapping_add(1));
+        c.get()
+    });
+    let w = view.webview();
+    if show && !w.is_visible() {
+        w.set_opacity(0.0);
+    }
+    let from = w.opacity();
+    let to = if show { 1.0 } else { 0.0 };
+    let mut i = 0;
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+        if GEN.with(|c| c.get()) != g {
+            return gtk::glib::ControlFlow::Break;
+        }
+        i += 1;
+        let t = (i as f64 / 10.0).min(1.0);
+        let e = 1.0 - (1.0 - t).powi(3); // ease-out
+        w.set_opacity(from + (to - from) * e);
+        if t >= 1.0 {
+            gtk::glib::ControlFlow::Break
+        } else {
+            gtk::glib::ControlFlow::Continue
+        }
+    });
 }
 
 /// Put a child WebView above its siblings (new tabs are created on top of the floating bar).
@@ -756,6 +793,12 @@ body.hover .bar{background:var(--bg);border:1px solid var(--hov);border-radius:1
   transition:opacity .16s ease,transform .2s cubic-bezier(.4,0,1,1)}
 body.hover.in .bar{opacity:1;transform:none;transition:opacity .18s ease,transform .26s cubic-bezier(.2,.9,.25,1.15)}
 body.hover .tab{height:26px}
+/* Linux/WebKitGTK can't show other views through a transparent one: the view is exactly the pill,
+   filled in one colour edge to edge; the window fades it (GTK opacity) instead of CSS. */
+html.solid.hover,html.solid.hover body{background:var(--bg);height:100%}
+html.solid body.hover{padding:0}
+html.solid body.hover .bar{height:100%;box-sizing:border-box;border:1px solid var(--hov);border-radius:0;box-shadow:none;
+  opacity:1;transform:none;transition:none}
 .ab{display:none;flex:1;align-items:center;min-width:0;height:30px;padding:0 3px 0 10px;gap:2px;border-radius:9px;
   background:var(--tab);border:1px solid var(--hov);box-shadow:0 0 0 3px rgba(127,127,127,.12)}
 .bar.editing .tabs{display:none}.bar.editing .ab{display:flex}
@@ -1837,7 +1880,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             BAR_LAST.lock().unwrap_or_else(|e| e.into_inner()).clear();
                             if let Some(b) = &bar {
                                 let _ = b.evaluate_script(&format!(
-                                    "setAppIcon({});setNewTab({});setZoom({zoom});setHover({});setKeys({})",
+                                    "{}setAppIcon({});setNewTab({});setZoom({zoom});setHover({});setKeys({})",
+                                    if cfg!(target_os = "linux") { "document.documentElement.classList.add('solid');" } else { "" },
                                     serde_json::to_string(&app_icon).unwrap_or_default(),
                                     serde_json::to_string(&new_tab_url).unwrap_or_default(),
                                     hover_mode(),
@@ -1846,8 +1890,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             }
                             render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                             // Testing hook: show the floating toolbar without a mouse.
-                            if std::env::var_os("RUSTPAKE_SHOWBAR").is_some() {
+                            if let Some(v) = std::env::var_os("RUSTPAKE_SHOWBAR") {
                                 let _ = proxy.send_event(UserEvent::Ipc { tab: Some(0), msg: "hover".into() });
+                                // RUSTPAKE_SHOWBAR=<ms>: hide it again after that long (tests the fade-out)
+                                if let Ok(ms) = v.to_string_lossy().parse::<u64>() {
+                                    let p = proxy.clone();
+                                    std::thread::spawn(move || {
+                                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                                        let _ = p.send_event(UserEvent::Ipc { tab: Some(0), msg: "unhover".into() });
+                                    });
+                                }
                             }
                             if !rt_synced {
                                 rt_synced = true;
@@ -2037,6 +2089,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(b) = &bar {
                                 let (w, _) = win_size(&window);
                                 place(&b, pill_rect(w));
+                                #[cfg(target_os = "linux")]
+                                fade(b, true);
                                 vis(&b, true);
                                 raise(b);
                                 let _ = b.evaluate_script("intro()");
@@ -2359,6 +2413,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     if g == bar_gen {
                         if let Some(b) = &bar {
                             let _ = b.evaluate_script("outro()");
+                            #[cfg(target_os = "linux")]
+                            fade(b, false);
                         }
                         let p = proxy.clone();
                         std::thread::spawn(move || {
@@ -2372,6 +2428,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     if g == bar_gen {
                         if let Some(b) = &bar {
                             vis(&b, false);
+                            // Linux: repaint what was under it (otherwise a stale dark box can stay).
+                            #[cfg(target_os = "linux")]
+                            {
+                                use gtk::prelude::*;
+                                use tao::platform::unix::WindowExtUnix;
+                                window.gtk_window().queue_draw();
+                            }
                         }
                     }
                 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.3 — 2026-11-24
+- Linux: **Pin on top works** — apps run through XWayland on Wayland desktops (GNOME/KDE ignore
+  "always on top" and window positions for native Wayland apps); `RUSTPAKE_WAYLAND=1` keeps native Wayland
+- Linux: floating toolbar is one solid colour (no lighter box around it, also when the window is unfocused),
+  fades in/out smoothly, and leaves nothing behind when it hides
+
 ## v1.1.2 — 2026-11-24
 - Linux/Wayland: pages are sized to the real window content (no strip under the title bar, no clipped
   right/bottom edge); the window no longer grows a little on every launch

@@ -14,6 +14,16 @@ mod runtime;
 mod wv2;
 
 fn main() {
+    // Linux: GNOME/KDE ignore "always on top" and window positions for native Wayland clients.
+    // Run through XWayland (X11) instead, where pin, centring and restored positions work.
+    // RUSTPAKE_WAYLAND=1 keeps native Wayland.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GDK_BACKEND").is_none()
+        && std::env::var_os("RUSTPAKE_WAYLAND").is_none()
+        && std::env::var_os("DISPLAY").is_some()
+    {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
     match config::read_embedded() {
         Some(cfg) => {
             if let Err(e) = runtime::run(cfg) {
