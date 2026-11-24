@@ -44,7 +44,8 @@ jobs:
           sleep 15
           pgrep -x Example >/dev/null || { echo "app exited early"; cat lintest/Example/data/*.log 2>/dev/null; exit 1; }
           pkill -x Example || true
-          test -d lintest/Example/data/profile
+          ls -la lintest/Example lintest/Example/data || true
+          test -f lintest/Example/data/session.json
           echo "OK: Linux app ran; profile stored inside its own folder"
       - uses: actions/upload-artifact@v4
         with:
