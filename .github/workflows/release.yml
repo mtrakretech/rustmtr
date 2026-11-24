@@ -38,12 +38,15 @@ jobs:
       - name: Pack + smoke test
         run: |
           mkdir -p dist && cp target/release/rustpake dist/rustpake-linux-x86_64
+          # GitHub's runner blocks unprivileged user namespaces → WebKit's sandbox can't start (desktops allow it)
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           dist/rustpake-linux-x86_64 https://example.com --name Example -o lintest
           test -x lintest/Example/Example && test -f lintest/Example/Example.json
           xvfb-run -a lintest/Example/Example &
           sleep 15
           pgrep -x Example >/dev/null || { echo "app exited early"; cat lintest/Example/data/*.log 2>/dev/null; exit 1; }
           pkill -x Example || true
+          wait || true
           ls -la lintest/Example lintest/Example/data || true
           test -f lintest/Example/data/session.json
           echo "OK: Linux app ran; profile stored inside its own folder"
