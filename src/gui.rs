@@ -61,6 +61,7 @@ struct AppInfo {
 
 /// One PowerShell pass: for every app exe, its process tree (app + WebView2 processes):
 /// RAM (private working set), CPU-ish not included, GPU % and dedicated GPU memory.
+#[cfg(windows)]
 const USAGE_PS: &str = r#"
 $ErrorActionPreference = 'SilentlyContinue'
 $exes = [Console]::In.ReadToEnd() | ConvertFrom-Json
@@ -83,6 +84,68 @@ foreach ($e in $exes) {
 ConvertTo-Json -InputObject @($out) -Compress
 "#;
 
+/// Linux: walk /proc — every process whose exe is the app, plus all its descendants
+/// (WebKitWebProcess / NetworkProcess). RAM = RSS; GPU is not available → 0.
+#[cfg(not(windows))]
+fn usage(paths: &[String]) -> serde_json::Value {
+    let mut procs: Vec<(u32, u32, PathBuf, f64)> = vec![]; // pid, ppid, exe, rss bytes
+    let page = 4096.0;
+    if let Ok(rd) = std::fs::read_dir("/proc") {
+        for e in rd.flatten() {
+            let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let exe = std::fs::read_link(e.path().join("exe")).unwrap_or_default();
+            let stat = std::fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+            let ppid = stat
+                .rsplit_once(')')
+                .and_then(|(_, r)| r.split_whitespace().nth(1)?.parse().ok())
+                .unwrap_or(0);
+            let rss = std::fs::read_to_string(e.path().join("statm"))
+                .ok()
+                .and_then(|s| s.split_whitespace().nth(1)?.parse::<f64>().ok())
+                .unwrap_or(0.0)
+                * page;
+            procs.push((pid, ppid, exe, rss));
+        }
+    }
+    let out: Vec<serde_json::Value> = paths
+        .iter()
+        .map(|p| {
+            let target = std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+            let mut set: Vec<u32> = procs
+                .iter()
+                .filter(|x| x.2 == target)
+                .map(|x| x.0)
+                .collect();
+            let mut i = 0;
+            while i < set.len() {
+                let parent = set[i];
+                for x in &procs {
+                    if x.1 == parent && !set.contains(&x.0) {
+                        set.push(x.0);
+                    }
+                }
+                i += 1;
+            }
+            let ram: f64 = procs
+                .iter()
+                .filter(|x| set.contains(&x.0))
+                .map(|x| x.3)
+                .sum();
+            serde_json::json!({
+                "exe": p,
+                "procs": set.len(),
+                "ram": (ram / 1_048_576.0 * 10.0).round() / 10.0,
+                "gpu": 0.0,
+                "vram": 0.0,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(out)
+}
+
+#[cfg(windows)]
 fn usage(paths: &[String]) -> serde_json::Value {
     use std::io::Write;
     let mut cmd = crate::runtime::hidden("powershell");
@@ -102,7 +165,33 @@ fn usage(paths: &[String]) -> serde_json::Value {
         .unwrap_or_else(|| serde_json::json!([]))
 }
 
+/// Linux force stop: SIGKILL every process running this exe (WebKit helpers die with it).
+#[cfg(not(windows))]
+fn kill_app(exe: &Path) -> Result<(), String> {
+    let target = std::fs::canonicalize(exe).map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for e in std::fs::read_dir("/proc")
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        if e.file_name().to_string_lossy().parse::<u32>().is_err() {
+            continue;
+        }
+        if std::fs::read_link(e.path().join("exe")).ok().as_ref() == Some(&target) {
+            let pid = e.file_name().to_string_lossy().to_string();
+            let _ = crate::runtime::hidden("kill").args(["-9", &pid]).status();
+            n += 1;
+        }
+    }
+    if n > 0 {
+        Ok(())
+    } else {
+        Err("not running".into())
+    }
+}
+
 /// Force stop: kill the app and every process it started (WebView2), by exe name.
+#[cfg(windows)]
 fn kill_app(exe: &Path) -> Result<(), String> {
     let name = exe
         .file_name()
@@ -414,7 +503,38 @@ fn do_build(r: Req) -> Result<(Vec<PathBuf>, Vec<String>), String> {
     Ok((vec![exe], vec![]))
 }
 
+/// Linux folder picker: zenity (GNOME) or kdialog (KDE). None = cancelled.
+#[cfg(not(windows))]
+fn pick_folder(current: &str) -> Option<String> {
+    let start = format!("{}/", current.trim_end_matches('/'));
+    let tries: [(&str, Vec<&str>); 2] = [
+        (
+            "zenity",
+            vec![
+                "--file-selection",
+                "--directory",
+                "--title=Folder for your apps",
+                "--filename",
+                &start,
+            ],
+        ),
+        ("kdialog", vec!["--getexistingdirectory", current]),
+    ];
+    for (cmd, args) in tries {
+        if let Ok(out) = crate::runtime::hidden(cmd)
+            .args(&args)
+            .stdout(std::process::Stdio::piped())
+            .output()
+        {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return (!s.is_empty()).then_some(s);
+        }
+    }
+    None
+}
+
 /// Windows folder picker (via PowerShell, no extra dependency). None = cancelled.
+#[cfg(windows)]
 fn pick_folder(current: &str) -> Option<String> {
     let script = format!(
         "Add-Type -AssemblyName System.Windows.Forms;$d=New-Object System.Windows.Forms.FolderBrowserDialog;$d.Description='Folder for your apps';$d.UseDescriptionForTitle=$true;$d.SelectedPath='{}';$f=New-Object System.Windows.Forms.Form;$f.TopMost=$true;if($d.ShowDialog($f) -eq 'OK'){{[Console]::Out.Write($d.SelectedPath)}}",

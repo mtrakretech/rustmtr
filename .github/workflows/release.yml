@@ -21,6 +21,38 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries (WebKitGTK, GTK, tray)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev libsoup-3.0-dev xvfb
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --locked
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Pack + smoke test
+        run: |
+          mkdir -p dist && cp target/release/rustpake dist/rustpake-linux-x86_64
+          dist/rustpake-linux-x86_64 https://example.com --name Example -o lintest
+          test -x lintest/Example/Example && test -f lintest/Example/Example.json
+          xvfb-run -a timeout 15 lintest/Example/Example || [ $? -eq 124 ]
+          test -d lintest/Example/data/profile
+          echo "OK: Linux app ran; profile stored inside its own folder"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustpake-linux
+          path: dist/rustpake-linux-x86_64
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/rustpake-linux-x86_64
+
   windows:
     runs-on: windows-latest
     steps:

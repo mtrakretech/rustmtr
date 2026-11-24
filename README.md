@@ -23,6 +23,27 @@ Needs Windows 10/11 with Microsoft Edge WebView2 (built into Windows 11 and most
 `C:\Users\<you>\rustpake` — so it works on any PC whatever its drive letters. Change it any time with the 📂 button
 (the manager remembers your choice).
 
+## Linux (Ubuntu 22.04+ / Debian / Fedora …)
+
+Download **`rustpake-linux-x86_64`** from the release (or build it, below), then:
+
+```bash
+sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1   # runtime libs (most desktops have them)
+chmod +x rustpake-linux-x86_64 && ./rustpake-linux-x86_64          # manager window
+./rustpake-linux-x86_64 https://web.telegram.org/a/ --name Telegram --tray --shortcut
+```
+
+Everything works the same as on Windows. These parts differ:
+- Apps are a single file with no `.exe` extension, in `~/rustpake/<Name>/` by default.
+- **Create desktop shortcut** adds a `.desktop` launcher to the app menu (Activities) and to the desktop.
+- **Start on login** writes `~/.config/autostart/rustpake-<Name>.desktop`.
+- The web engine is WebKitGTK instead of WebView2, so **Chrome extensions are not supported**
+  (they are ignored, and everything else works). The manager shows RAM per app but no GPU figures.
+- Copy link uses `wl-copy` (Wayland) or `xclip`/`xsel` (X11). The folder picker uses `zenity` or `kdialog`.
+
+Build: `sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev libsoup-3.0-dev`
+then `cargo build --release` → `target/release/rustpake`.
+
 ## The manager (double-click `rustpake.exe`)
 
 - **📦 My apps** — every app with **Running / Stopped**, live **RAM**, **GPU** (+ video memory), **disk** and

@@ -312,7 +312,9 @@ pub fn default_root() -> PathBuf {
                 .map(|rd| {
                     rd.flatten().any(|e| {
                         let n = e.file_name().to_string_lossy().to_string();
-                        e.path().join(format!("{n}.exe")).is_file()
+                        e.path()
+                            .join(format!("{n}{}", std::env::consts::EXE_SUFFIX))
+                            .is_file()
                             && e.path().join("data").is_dir()
                     })
                 })
@@ -401,7 +403,64 @@ pub fn create_shortcut(exe: &std::path::Path, name: &str) {
             .status();
     }
     #[cfg(not(windows))]
-    let _ = (exe, name);
+    {
+        let entry = desktop_entry(exe, name);
+        let file = format!("rustpake-{}.desktop", safe_name(name));
+        // App launcher menu (GNOME Activities / KDE menu) + the desktop.
+        if let Some(apps) = dirs::data_dir().map(|d| d.join("applications")) {
+            let _ = std::fs::create_dir_all(&apps);
+            let _ = std::fs::write(apps.join(&file), &entry);
+        }
+        if let Some(desktop) = dirs::desktop_dir() {
+            let p = desktop.join(&file);
+            if std::fs::write(&p, &entry).is_ok() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755));
+                // GNOME: mark it trusted so it launches without the "untrusted" prompt.
+                let _ = crate::runtime::hidden("gio")
+                    .args(["set", &p.display().to_string(), "metadata::trusted", "true"])
+                    .status();
+            }
+        }
+    }
+}
+
+/// File-name-safe form of an app name.
+pub fn safe_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Linux `.desktop` launcher for an app (icon = `<app dir>/<Name>.png`, written here).
+#[cfg(not(windows))]
+pub fn desktop_entry(exe: &std::path::Path, name: &str) -> String {
+    let dir = exe.parent().unwrap_or(std::path::Path::new("."));
+    let icon = dir.join(format!(
+        "{}.png",
+        exe.file_stem().unwrap_or_default().to_string_lossy()
+    ));
+    if !icon.is_file() {
+        let img = crate::config::read_app(exe)
+            .and_then(|c| c.icon_png)
+            .and_then(|b| image::load_from_memory(&b).ok())
+            .unwrap_or_else(brand_icon);
+        let _ = img.save_with_format(&icon, image::ImageFormat::Png);
+    }
+    let q = |p: &std::path::Path| format!("\"{}\"", p.display().to_string().replace('"', "\\\""));
+    format!(
+        "[Desktop Entry]\nType=Application\nName={name}\nExec={}\nPath={}\nIcon={}\nTerminal=false\nCategories=Network;WebBrowser;\nStartupWMClass={}\n",
+        q(exe),
+        dir.display(),
+        icon.display(),
+        exe.file_stem().unwrap_or_default().to_string_lossy()
+    )
 }
 
 /// rustpake's own icon (assets/rustpake.png; the .ico is embedded by build.rs).
@@ -421,7 +480,12 @@ fn app_program(img: Option<&image::DynamicImage>, gui: bool) -> Result<Vec<u8>, 
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let bytes = std::fs::read(&me).map_err(|e| e.to_string())?;
     let (program, _) = split_payload(&bytes);
+    #[allow(unused_mut)]
     let mut program = program.to_vec();
+    // Linux/macOS binaries are not PE files: nothing to edit (the icon goes in the .desktop file).
+    #[cfg(not(windows))]
+    let _ = (img, gui);
+    #[cfg(windows)]
     match editpe::Image::parse(program.clone()) {
         Ok(mut pe) => {
             if let Some(img) = img {
@@ -460,7 +524,7 @@ pub fn update_app(exe: &std::path::Path) -> Result<(), String> {
     let mut program = app_program(img.as_ref(), true)?;
     program.extend(encode_payload(&cfg));
     // Write next to it then swap, so a failure never leaves a broken exe.
-    let tmp = exe.with_extension("exe.new");
+    let tmp = exe.with_extension("rpnew");
     std::fs::write(&tmp, &program).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, exe).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
@@ -478,6 +542,15 @@ pub fn delete_app(exe: &std::path::Path) -> Result<(), String> {
         .to_string();
     if let Some(d) = dirs::desktop_dir() {
         let _ = std::fs::remove_file(d.join(format!("{name}.lnk")));
+        let _ = std::fs::remove_file(d.join(format!("rustpake-{}.desktop", safe_name(&name))));
+    }
+    if let Some(d) = dirs::data_dir() {
+        let f = format!("rustpake-{}.desktop", safe_name(&name));
+        let _ = std::fs::remove_file(d.join("applications").join(f));
+    }
+    if let Some(d) = dirs::config_dir() {
+        let f = format!("rustpake-{}.desktop", safe_name(&name));
+        let _ = std::fs::remove_file(d.join("autostart").join(f));
     }
     std::fs::remove_dir_all(dir).map_err(|e| format!("{e} — is the app running? Quit it first"))
 }

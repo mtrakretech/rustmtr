@@ -266,8 +266,39 @@ fn open_settings(path: Option<&Path>) {
     open_external(&p.display().to_string());
 }
 
+#[cfg(windows)]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
+/// Linux: XDG autostart entry `~/.config/autostart/rustpake-<name>.desktop`.
+#[cfg(not(windows))]
+fn autostart_file(name: &str) -> Option<PathBuf> {
+    Some(
+        dirs::config_dir()?
+            .join("autostart")
+            .join(format!("rustpake-{}.desktop", crate::pack::safe_name(name))),
+    )
+}
+
+#[cfg(not(windows))]
+fn autostart_enabled(name: &str) -> bool {
+    autostart_file(name).map(|p| p.is_file()).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn set_autostart(name: &str, on: bool) {
+    let Some(p) = autostart_file(name) else {
+        return;
+    };
+    if on {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let _ = std::fs::create_dir_all(p.parent().unwrap_or(Path::new(".")));
+        let _ = std::fs::write(&p, crate::pack::desktop_entry(&exe, name));
+    } else {
+        let _ = std::fs::remove_file(&p);
+    }
+}
+
+#[cfg(windows)]
 fn autostart_enabled(name: &str) -> bool {
     cfg!(windows)
         && hidden("reg")
@@ -277,6 +308,7 @@ fn autostart_enabled(name: &str) -> bool {
             .unwrap_or(false)
 }
 
+#[cfg(windows)]
 fn set_autostart(name: &str, on: bool) {
     let exe = std::env::current_exe().unwrap_or_default();
     if on {
@@ -339,9 +371,45 @@ fn set_clipboard(text: &str) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = text;
+        // Wayland (wl-copy), then X11 (xclip / xsel).
+        let tools: [(&str, &[&str]); 3] = [
+            ("wl-copy", &[]),
+            ("xclip", &["-selection", "clipboard"]),
+            ("xsel", &["--clipboard", "--input"]),
+        ];
+        for (cmd, args) in tools {
+            let child = hidden(cmd)
+                .args(args)
+                .stdin(std::process::Stdio::piped())
+                .spawn();
+            if let Ok(mut c) = child {
+                if let Some(mut si) = c.stdin.take() {
+                    let _ = si.write_all(text.as_bytes());
+                }
+                if c.wait().map(|s| s.success()).unwrap_or(false) {
+                    return true;
+                }
+            }
+        }
         false
     }
+}
+
+/// Pop up a menu over the app window (⋮ menu, extension right-click menu).
+fn show_menu(menu: &Menu, window: &Window, pos: Option<tao::dpi::Position>) {
+    use tray_icon::menu::ContextMenu;
+    #[cfg(windows)]
+    unsafe {
+        use tao::platform::windows::WindowExtWindows;
+        menu.show_context_menu_for_hwnd(window.hwnd() as _, pos);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use tao::platform::unix::WindowExtUnix;
+        menu.show_context_menu_for_gtk_window(window.gtk_window().as_ref(), pos);
+    }
+    #[cfg(target_os = "macos")]
+    let _ = (menu, window, pos);
 }
 
 /// Relaunch this exe (used after changing extensions / clearing data).
@@ -830,9 +898,23 @@ fn build_child(b: WebViewBuilder, window: &Window) -> wry::Result<WebView> {
     }
     #[cfg(target_os = "linux")]
     {
+        use gtk::prelude::*;
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
-        b.build_gtk(window.default_vbox().unwrap())
+        // Tabs, toolbar and overlays are positioned with set_bounds: wry only honours bounds
+        // inside a gtk::Fixed, so every window gets one (created once, filling the window).
+        let vbox = window.default_vbox().unwrap();
+        let fixed = vbox
+            .children()
+            .into_iter()
+            .find_map(|w| w.downcast::<gtk::Fixed>().ok())
+            .unwrap_or_else(|| {
+                let f = gtk::Fixed::new();
+                vbox.pack_start(&f, true, true, 0);
+                f.show_all();
+                f
+            });
+        b.build_gtk(&fixed)
     }
 }
 
@@ -862,6 +944,30 @@ fn make_tab(
     let (p1, p2) = (c.proxy.clone(), c.proxy.clone());
     let (int1, int2) = (c.internal.clone(), c.internal.clone());
     let (ext_links, tabs) = (c.cfg.external_links, c.cfg.tabs);
+    // Linux: WebKitGTK has no profile names — each extra account gets its own WebContext
+    // (own data folder data/profile/accountN), created once and kept for the app's lifetime.
+    #[cfg(target_os = "linux")]
+    let web: &mut WebContext = if account > 0 {
+        thread_local! {
+            static ACCOUNTS: std::cell::RefCell<HashMap<u32, *mut WebContext>> = Default::default();
+        }
+        let dir = c
+            .cfg
+            .data_dir()
+            .join("profile")
+            .join(format!("account{account}"));
+        let ptr = ACCOUNTS.with(|m| {
+            *m.borrow_mut()
+                .entry(account)
+                .or_insert_with(|| Box::into_raw(Box::new(WebContext::new(Some(dir)))))
+        });
+        // SAFETY: leaked on purpose (lives as long as the app); only used on the UI thread,
+        // and never borrowed twice at once (make_tab builds one webview at a time).
+        unsafe { &mut *ptr }
+    } else {
+        web
+    };
+    #[allow(unused_mut)]
     let mut b = base_builder(web, c)
         .with_url(url)
         .with_bounds(bounds)
@@ -1269,12 +1375,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         ext_checks.insert(e.id.clone(), toggle);
     }
     let m_auto = CheckMenuItem::new(
-        "Start with Windows",
-        cfg!(windows),
+        if cfg!(windows) {
+            "Start with Windows"
+        } else {
+            "Start on login"
+        },
+        true,
         autostart_enabled(&cfg.name),
         None,
     );
-    let m_shortcut = MenuItem::new("Create desktop shortcut", cfg!(windows), None);
+    let m_shortcut = MenuItem::new("Create desktop shortcut", true, None);
     let m_settings = MenuItem::new("Settings…\tCtrl+,", true, None);
     let m_folder = MenuItem::new("Open app folder", true, None);
     let m_clear = MenuItem::new("Clear data && log out", true, None);
@@ -1930,10 +2040,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                             "menu" => {
-                                #[cfg(windows)]
                                 {
-                                    use tao::platform::windows::WindowExtWindows;
-                                    use tray_icon::menu::ContextMenu;
                                     let (w, _) = win_size(&window);
                                     let br = if hover_mode() { pill_rect(w) } else { rect(0.0, 0.0, w, bar_height()) };
                                     let (bx, by, bw, bh) = match (br.position, br.size) {
@@ -1947,9 +2054,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     // just under the toolbar (the floating pill's view has ~8 px of shadow below it)
                                     let _ = fy;
                                     let y = by + bh + 2.0;
-                                    unsafe {
-                                        menu.show_context_menu_for_hwnd(window.hwnd() as _, Some(LogicalPosition::new(x, y).into()));
-                                    }
+                                    show_menu(&menu, &window, Some(LogicalPosition::new(x, y).into()));
                                 }
                             }
                             "fullscreen" => {
@@ -2291,10 +2396,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Action::ExtMenu(id) => {
-                    #[cfg(windows)]
                     if let Some(e) = exts.iter().find(|e| e.id == id) {
-                        use tao::platform::windows::WindowExtWindows;
-                        use tray_icon::menu::ContextMenu;
                         // Forget the previous right-click menu's items.
                         for old in ext_menu_ids.drain(..) {
                             actions.remove(&old);
@@ -2328,12 +2430,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         let _ = m.append_items(&[
                             &title, &x1, &open, &opts, &toggle, &x2, &store, &folder, &remove, &x3, &manage_it,
                         ]);
-                        unsafe {
-                            m.show_context_menu_for_hwnd(window.hwnd() as _, None);
-                        }
+                        show_menu(&m, &window, None);
                     }
-                    #[cfg(not(windows))]
-                    let _ = id;
                 }
                 Action::Manage => {
                     if let Some((w, _)) = &manage {

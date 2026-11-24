@@ -58,6 +58,15 @@ wry 0.57, tao 0.37, tray-icon 0.26 (muda), webview2-com 0.39, windows 0.62, edit
 Static CRT via `.cargo/config.toml` (no VC++ redistributable needed). CI: `.github/workflows/release.yml`
 (windows-latest: test, build, VC runtime check, pack + smoke test, extension test, bulk test, GUI smoke).
 
+## Linux (Ubuntu) port
+Builds natively on Ubuntu (dual boot; checkout `~/Projects/rustmtr/rustmtr`). WebKitGTK instead of WebView2:
+- Child webviews go into one `gtk::Fixed` per window (`build_child`). wry only honours `set_bounds` there.
+- Extra accounts = separate leaked `WebContext` per account (`data/profile/accountN`, in `make_tab`).
+- Linux impls behind `#[cfg(not(windows))]`: autostart/shortcut `.desktop` files (`pack::desktop_entry`),
+  `/proc` usage + kill (`gui.rs`), zenity/kdialog picker, wl-copy/xclip clipboard, `show_menu` (gtk).
+- `wv2.rs` (extensions) is Windows-only; editpe is a Windows-only dependency.
+- CI job `linux` (ubuntu-24.04, xvfb smoke test) publishes `rustpake-linux-x86_64`.
+
 ## Rules learned the hard way
 - Every WebView in one profile must be created with identical environment options (`base_builder`).
 - Child webviews: `build_as_child` + `set_bounds` on resize; logical coordinates.

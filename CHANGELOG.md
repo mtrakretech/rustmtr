@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.0 — 2026-11-24
+- **Linux / Ubuntu support**: new `rustpake-linux-x86_64` download, with the manager, packing, tabs, toolbar, ⋮ menu, tray,
+  PIN lock, settings and multiple accounts all working (WebKitGTK)
+- Linux: desktop shortcut and app-menu launcher (`.desktop`), Start on login (XDG autostart), RAM per app and force stop
+  in the manager, zenity/kdialog folder picker, copy link via wl-copy/xclip
+- Chrome extensions remain Windows-only
+- CI builds and smoke-tests the Linux binary on every push
+
 ## v1.0.3 — 2026-11-23
 - PIN lock unlocks by itself as soon as the full PIN is typed (no Enter needed). Works for PINs set or
   changed from this version on; older PINs still use Enter until you set the PIN again

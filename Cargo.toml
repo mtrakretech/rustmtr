@@ -1,8 +1,8 @@
 [package]
 name = "rustpake"
-version = "1.0.3"
+version = "1.1.0"
 edition = "2021"
-description = "Turn any URL into a tiny, fast Windows desktop app (Rust + WebView2)"
+description = "Turn any URL into a tiny, fast desktop app for Windows and Linux (Rust + WebView2 / WebKitGTK)"
 license = "MIT"
 
 [dependencies]
@@ -14,14 +14,17 @@ serde_json = "1"
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "webp"] }
 dirs = "6"
-editpe = "0.2.4"
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 sha2 = "0.11.1"
 
 [build-dependencies]
 winresource = "0.1"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [target.'cfg(windows)'.dependencies]
+editpe = "0.2.4"
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory"] }
 webview2-com = "0.39"
 windows = "0.62"
