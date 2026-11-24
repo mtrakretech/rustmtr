@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.2 — 2026-11-24
+- Linux/Wayland: pages are sized to the real window content (no strip under the title bar, no clipped
+  right/bottom edge); the window no longer grows a little on every launch
+- Floating toolbar also appears when the mouse leaves the page through the top (towards the title bar)
+- ⋮ / tray menu regrouped (window · tabs · settings & lock · extensions · desktop · data · quit);
+  on Linux the shortcuts are a right-aligned column
+- New app: options grouped into Window / Browsing / App; "Start in the centre" and "DevTools" on by default
+
 ## v1.1.1 — 2026-11-24
 - Linux: the page fills the whole window again after resize / maximize (no grey strip at the bottom)
 - Linux: the floating toolbar appears at the top edge, hides when the mouse leaves, shows above new tabs

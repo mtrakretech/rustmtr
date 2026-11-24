@@ -143,6 +143,8 @@ const AUTH_HOSTS: &[&str] = &[
 
 #[derive(Debug)]
 enum UserEvent {
+    /// Content area of a window changed size (Linux size-allocate).
+    Relayout(tao::window::WindowId),
     Show,
     /// IPC from the toolbar (tab = None) or a tab's page.
     Ipc {
@@ -437,6 +439,30 @@ fn set_clipboard(text: &str) -> bool {
     }
 }
 
+/// Menu item with a keyboard shortcut shown on the right. Windows: "Label\tKeys" (Win32 aligns
+/// it). Linux: a real accelerator (GTK aligns it; see the dummy accel window in `run`).
+fn item(label: &str, keys: &str, enabled: bool) -> MenuItem {
+    #[cfg(target_os = "linux")]
+    {
+        MenuItem::new(label, enabled, keys.parse().ok())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        MenuItem::new(format!("{label}\t{keys}"), enabled, None)
+    }
+}
+
+fn check_item(label: &str, keys: &str, checked: bool) -> CheckMenuItem {
+    #[cfg(target_os = "linux")]
+    {
+        CheckMenuItem::new(label, true, checked, keys.parse().ok())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        CheckMenuItem::new(format!("{label}\t{keys}"), true, checked, None)
+    }
+}
+
 /// Pop up a menu over the app window (⋮ menu, extension right-click menu).
 fn show_menu(menu: &Menu, window: &Window, pos: Option<tao::dpi::Position>) {
     use tray_icon::menu::ContextMenu;
@@ -650,6 +676,11 @@ const PAGE_JS: &str = r#"
     if (e.clientY < 8 && !e.buttons && Date.now() - hv > 400) { hv = Date.now(); shown = true; send('hover'); }
     else if (shown && e.clientY > 90) { shown = false; send('unhover'); }
   }, true);
+  // Leaving the page through the top (into the title bar, or a fast flick past the top rows that
+  // skips the y < 8 check) also shows the toolbar.
+  document.documentElement.addEventListener('mouseleave', (e) => {
+    if (e.clientY < 40 && !e.buttons && Date.now() - hv > 400) { hv = Date.now(); shown = true; send('hover'); }
+  });
   window.addEventListener('load', report);
 
   // Middle-click / Ctrl+click on a link → new tab.
@@ -974,6 +1005,25 @@ fn build_child_layer(b: WebViewBuilder, window: &Window, top: bool) -> wry::Resu
             // views' current size (a bare GtkFixed would force its children's size on it).
             let sw = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
             sw.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+            sw.set_overlay_scrolling(false);
+            sw.set_shadow_type(gtk::ShadowType::None);
+            // No edge shading ("undershoot") / frame from the theme over the page.
+            let css = gtk::CssProvider::new();
+            let _ = css.load_from_data(
+                b"scrolledwindow, viewport { border: 0; background: none; }\n\
+                  scrolledwindow undershoot, scrolledwindow overshoot { background: none; box-shadow: none; }",
+            );
+            for w in [sw.upcast_ref::<gtk::Widget>()] {
+                w.style_context()
+                    .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
+            if let Some(screen) = gtk::gdk::Screen::default() {
+                gtk::StyleContext::add_provider_for_screen(
+                    &screen,
+                    &css,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+            }
             let o = gtk::Overlay::new();
             o.add(&gtk::Fixed::new());
             let upper = gtk::Fixed::new();
@@ -981,6 +1031,15 @@ fn build_child_layer(b: WebViewBuilder, window: &Window, top: bool) -> wry::Resu
             o.set_overlay_pass_through(&upper, true);
             sw.add(&o);
             vbox.pack_start(&sw, true, true, 0);
+            let id = window.id();
+            let last = std::cell::Cell::new((0, 0));
+            vbox.connect_size_allocate(move |_, a| {
+                if last.replace((a.width(), a.height())) != (a.width(), a.height()) {
+                    if let Some(p) = RELAYOUT.lock().ok().and_then(|g| g.clone()) {
+                        let _ = p.send_event(UserEvent::Relayout(id));
+                    }
+                }
+            });
             sw.show_all();
             o
         });
@@ -1138,9 +1197,27 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
 }
 
 fn win_size(w: &Window) -> (f64, f64) {
+    // Linux/Wayland: tao's inner_size includes the client-side decorations (title bar + shadow
+    // margins), so views sized from it overflow and get clipped. Use what GTK gives the content.
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        use tao::platform::unix::WindowExtUnix;
+        if let Some(vb) = w.default_vbox() {
+            let a = vb.allocation();
+            if a.width() > 1 && a.height() > 1 {
+                return (a.width() as f64, a.height() as f64);
+            }
+        }
+    }
     let s: LogicalSize<f64> = w.inner_size().to_logical(w.scale_factor());
     (s.width, s.height)
 }
+
+/// Linux: GTK settles the content size after tao's Resized event, so a size-allocate hook asks
+/// the event loop to lay the views out again (see build_child_layer).
+#[cfg(target_os = "linux")]
+static RELAYOUT: std::sync::Mutex<Option<EventLoopProxy<UserEvent>>> = std::sync::Mutex::new(None);
 
 pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = cfg.data_dir();
@@ -1193,6 +1270,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    #[cfg(target_os = "linux")]
+    if let Ok(mut g) = RELAYOUT.lock() {
+        *g = Some(proxy.clone());
+    }
 
     // ---- single instance ----------------------------------------------------------------------
     if cfg.single_instance {
@@ -1439,15 +1520,15 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut actions: HashMap<MenuId, Action> = HashMap::new();
     let menu = Menu::new();
     let m_show = MenuItem::new(format!("Show {}", cfg.name), true, None);
-    let m_new = MenuItem::new("New tab\tCtrl+T", cfg.tabs, None);
-    let m_newacc = MenuItem::new(
-        "New tab with another account\tCtrl+Shift+N",
+    let m_new = item("New tab", "Ctrl+T", cfg.tabs);
+    let m_newacc = item(
+        "New tab with another account",
+        "Ctrl+Shift+N",
         cfg.tabs && cfg.multi_account,
-        None,
     );
-    let m_close = MenuItem::new("Close tab\tCtrl+W", cfg.tabs, None);
-    let m_pin = CheckMenuItem::new("Pin on top\tCtrl+Shift+P", true, cfg.always_on_top, None);
-    let m_reload = MenuItem::new("Reload\tCtrl+R", true, None);
+    let m_close = item("Close tab", "Ctrl+W", cfg.tabs);
+    let m_pin = check_item("Pin on top", "Ctrl+Shift+P", cfg.always_on_top);
+    let m_reload = item("Reload", "Ctrl+R", true);
     let m_ext = Submenu::new("Extensions", true);
     let m_manage = MenuItem::new("Manage extensions…", true, None);
     actions.insert(m_manage.id().clone(), Action::Manage);
@@ -1479,10 +1560,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         None,
     );
     let m_shortcut = MenuItem::new("Create desktop shortcut", true, None);
-    let m_settings = MenuItem::new("Settings…\tCtrl+,", true, None);
+    let m_settings = item("Settings…", "Ctrl+,", true);
     let m_folder = MenuItem::new("Open app folder", true, None);
     let m_clear = MenuItem::new("Clear data && log out", true, None);
-    let m_lock = MenuItem::new("Lock now\tCtrl+Shift+L", true, None);
+    let m_lock = item("Lock now", "Ctrl+Shift+L", true);
     let m_lockset = MenuItem::new("PIN lock…", true, None);
     let m_quit = MenuItem::new("Quit", true, None);
     for (id, a) in [
@@ -1503,33 +1584,44 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     ] {
         actions.insert(id.clone(), a);
     }
-    let (s1, s2, s3, s4) = (
-        PredefinedMenuItem::separator(),
-        PredefinedMenuItem::separator(),
-        PredefinedMenuItem::separator(),
-        PredefinedMenuItem::separator(),
-    );
+    let sep = PredefinedMenuItem::separator;
+    let (s1, s2, s3, s4, s5, s6) = (sep(), sep(), sep(), sep(), sep(), sep());
+    // Grouped: window · tabs · settings & security · extensions · desktop · data · quit
     let _ = menu.append_items(&[
         &m_show,
+        &m_pin,
         &s1,
         &m_new,
         &m_newacc,
         &m_close,
         &m_reload,
-        &m_pin,
         &s2,
-        &m_ext,
-        &s3,
-        &m_auto,
-        &m_shortcut,
         &m_settings,
-        &m_folder,
         &m_lock,
         &m_lockset,
-        &m_clear,
+        &s3,
+        &m_ext,
         &s4,
+        &m_auto,
+        &m_shortcut,
+        &m_folder,
+        &s5,
+        &m_clear,
+        &s6,
         &m_quit,
     ]);
+    // Linux: GTK only draws the shortcut column (right-aligned) for items in an accelerator
+    // group. Attach the menu to a hidden dummy window so the real window never grabs those
+    // keys — the page's own (customizable) shortcut table keeps handling them.
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        let dummy = gtk::Window::new(gtk::WindowType::Toplevel);
+        let vb = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        dummy.add(&vb);
+        let _ = menu.init_for_gtk_window(&dummy, Some(&vb));
+        std::mem::forget(dummy);
+    }
     let p1 = proxy.clone();
     MenuEvent::set_event_handler(Some(move |e| {
         let _ = p1.send_event(UserEvent::Menu(e));
@@ -1657,6 +1749,17 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     _ => {}
                 },
                 Event::UserEvent(ev) => match ev {
+                    UserEvent::Relayout(id) => {
+                        if id == main_id {
+                            layout(&window, &tabs, &bar, bar_h(fullscreen));
+                            let (lw, lh) = win_size(&window);
+                            place(&lock_view, rect(0.0, 0.0, lw, lh));
+                            place(&set_view, rect(0.0, 0.0, lw, lh));
+                        } else if let Some((w, v)) = popups.iter().chain(manage.iter()).find(|(w, _)| w.id() == id) {
+                            let (pw, ph) = win_size(w);
+                            place(v, rect(0.0, 0.0, pw, ph));
+                        }
+                    }
                     UserEvent::Show => todo.push(Action::Show),
                     UserEvent::NewTab(url, acc) => {
                         allow_host(&internal, &url);
@@ -1742,6 +1845,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 ));
                             }
                             render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                            // Testing hook: show the floating toolbar without a mouse.
+                            if std::env::var_os("RUSTPAKE_SHOWBAR").is_some() {
+                                let _ = proxy.send_event(UserEvent::Ipc { tab: Some(0), msg: "hover".into() });
+                            }
                             if !rt_synced {
                                 rt_synced = true;
                                 // Register each extension with WebView2 ourselves so we get its
@@ -2793,6 +2900,31 @@ send('l_ready');
 
 fn layout(window: &Window, tabs: &[Tab], bar: &Option<WebView>, top: f64) {
     let (w, h) = win_size(window);
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("RUSTPAKE_TRACE").is_some() {
+        use gtk::prelude::*;
+        use tao::platform::unix::WindowExtUnix;
+        fn dump(wd: &gtk::Widget, d: usize) {
+            let a = wd.allocation();
+            eprintln!(
+                "{}{} {}x{}+{}+{} vis={}",
+                "  ".repeat(d),
+                wd.type_().name(),
+                a.width(),
+                a.height(),
+                a.x(),
+                a.y(),
+                wd.is_visible()
+            );
+            if let Some(c) = wd.downcast_ref::<gtk::Container>() {
+                for ch in c.children() {
+                    dump(&ch, d + 1);
+                }
+            }
+        }
+        eprintln!("layout win {w}x{h}");
+        dump(window.gtk_window().upcast_ref(), 0);
+    }
     if let Some(b) = bar {
         if hover_mode() {
             place(&b, pill_rect(w));
@@ -2905,6 +3037,14 @@ fn save_window(file: &Path, w: &Window, zoom: f64) {
                 s.y = p.y;
             }
         }
+        // Linux: inner_size includes CSD on Wayland; restoring it would grow the window every
+        // launch — save the content size instead.
+        #[cfg(target_os = "linux")]
+        let sz: PhysicalSize<u32> = {
+            let (cw, ch) = win_size(w);
+            LogicalSize::new(cw, ch).to_physical(w.scale_factor())
+        };
+        #[cfg(not(target_os = "linux"))]
         let sz = w.inner_size();
         if sz.width > 0 {
             s.width = sz.width;

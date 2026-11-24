@@ -65,6 +65,11 @@ Builds natively on Ubuntu (dual boot; checkout `~/Projects/rustmtr/rustmtr`). We
 - Linux impls behind `#[cfg(not(windows))]`: autostart/shortcut `.desktop` files (`pack::desktop_entry`),
   `/proc` usage + kill (`gui.rs`), zenity/kdialog picker, wl-copy/xclip clipboard, `show_menu` (gtk).
 - `wv2.rs` (extensions) is Windows-only; editpe is a Windows-only dependency.
+- Wayland: tao `inner_size` includes CSD (title bar + shadow) → `win_size` uses the GTK content allocation;
+  a size-allocate hook sends `UserEvent::Relayout`. Two layers in a `gtk::Overlay` (tabs / bar+overlays).
+- Test hooks: `RUSTPAKE_TRACE=1` (IPC + GTK widget tree on stderr), `RUSTPAKE_SHOWBAR=1` (show the floating
+  toolbar at start). Visual tests: `Xvfb :77` + `xdotool` + `import` with `GDK_BACKEND=x11`; real Wayland
+  screenshots via the xdg-desktop-portal Screenshot call (non-interactive).
 - CI job `linux` (ubuntu-24.04, xvfb smoke test) publishes `rustpake-linux-x86_64`.
 
 ## Rules learned the hard way

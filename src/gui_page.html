@@ -90,6 +90,7 @@ button.busy{pointer-events:none;opacity:.7}
 .iconbox:hover{border-color:var(--acc)}.iconbox img{width:100%;height:100%;object-fit:contain}
 .presets{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.7rem}
 .opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr));gap:.5rem}
+.og{grid-column:1/-1;color:var(--mut);font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin:.4rem 0 -.1rem}.og:first-child{margin-top:0}
 .opt{display:flex;gap:.6rem;align-items:flex-start;padding:.6rem .75rem;border:1px solid var(--line);border-radius:.6rem;background:#0f1217;cursor:pointer}
 .opt:hover{border-color:var(--line2)}.opt b{display:block;font-weight:500;font-size:.9rem}.opt small{color:var(--mut);font-size:.75rem}
 input[type=checkbox]{accent-color:var(--acc);width:1rem;height:1rem;margin-top:.2rem;flex:none}
@@ -353,23 +354,30 @@ $('apps').addEventListener('click', async e => {
 });
 
 // ---------- new app ----------
-const OPTS = [
-  ['tray', 'Hide to tray on close', 'Keeps running in the background', true],
-  ['tabs', 'Tabs', 'Several pages in one window', true],
-  ['toolbar', 'Toolbar', 'Back / reload / address / zoom / pin / menu', true],
-  ['portable', 'Portable', 'Login + data stay in the app folder', true],
-  ['shortcut', 'Desktop shortcut', 'Adds an icon to your desktop', true],
-  ['single_instance', 'Single instance', 'Opening it again shows the window', true],
-  ['external_links', 'Other sites in browser', 'Links to other websites open in your browser', true],
-  ['maximized', 'Start maximized', '', false],
-  ['center', 'Start in the centre', 'Opens centred on the screen every time', false],
-  ['multi_account', 'Multiple accounts', 'Tabs signed in to another account (👤+ button)', true],
-  ['always_on_top', 'Pinned on top', 'Toggle later with 📌', false],
-  ['start_hidden', 'Start hidden in tray', 'Good with “Start with Windows”', false],
-  ['devtools', 'DevTools', 'Ctrl+Shift+I', false],
-  ['no_context_menu', 'Disable right-click', '', false],
+// Grouped so the grid reads top-down: window · browsing · app
+const OPT_GROUPS = [
+  ['Window', [
+    ['center', 'Start in the centre', 'Opens centred on the screen every time', true],
+    ['maximized', 'Start maximized', 'Fills the screen on launch', false],
+    ['always_on_top', 'Pinned on top', 'Toggle later with 📌', false],
+    ['tray', 'Hide to tray on close', 'Keeps running in the background', true],
+    ['start_hidden', 'Start hidden in tray', 'Good with “Start with Windows”', false],
+    ['single_instance', 'Single instance', 'Opening it again shows the window', true],
+  ]],
+  ['Browsing', [
+    ['tabs', 'Tabs', 'Several pages in one window', true],
+    ['toolbar', 'Toolbar', 'Back / reload / address / zoom / pin / menu', true],
+    ['multi_account', 'Multiple accounts', 'Tabs signed in to another account (👤+ button)', true],
+    ['external_links', 'Other sites in browser', 'Links to other websites open in your browser', true],
+    ['devtools', 'DevTools', 'Inspect the page with Ctrl+Shift+I', true],
+    ['no_context_menu', 'Disable right-click', 'Hide the page’s context menu', false],
+  ]],
+  ['App', [
+    ['portable', 'Portable', 'Login + data stay in the app folder', true],
+    ['shortcut', 'Desktop shortcut', 'Adds an icon to your desktop', true],
+  ]],
 ];
-$('optsbox').innerHTML = OPTS.map(([id, t, d, on]) => `<label class="opt"><input type="checkbox" id="${id}" ${on?'checked':''}><span><b>${t}</b>${d?`<small>${d}</small>`:''}</span></label>`).join('');
+$('optsbox').innerHTML = OPT_GROUPS.map(([g, opts]) => `<div class="og">${g}</div>` + opts.map(([id, t, d, on]) => `<label class="opt"><input type="checkbox" id="${id}" ${on?'checked':''}><span><b>${t}</b>${d?`<small>${d}</small>`:''}</span></label>`).join('')).join('');
 const host = u => { try { return new URL(u.includes('://') ? u : 'https://' + u).hostname } catch { return '' } };
 function preview() {
   if (iconBytes) return;
@@ -398,7 +406,7 @@ function req(bulk) {
   b.zoom = parseFloat($('zoom').value) || 1;
   b.lock_pin = bulk ? '' : $('lock_pin').value.trim();
   b.lock_timeout = parseInt($('lock_timeout').value) || 0;
-  OPTS.forEach(([id]) => b[id] = $(id).checked);
+  OPT_GROUPS.flatMap(g => g[1]).forEach(([id]) => b[id] = $(id).checked);
   return b;
 }
 let target = 'status';
