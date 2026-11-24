@@ -40,7 +40,10 @@ jobs:
           mkdir -p dist && cp target/release/rustpake dist/rustpake-linux-x86_64
           dist/rustpake-linux-x86_64 https://example.com --name Example -o lintest
           test -x lintest/Example/Example && test -f lintest/Example/Example.json
-          xvfb-run -a timeout 15 lintest/Example/Example || [ $? -eq 124 ]
+          xvfb-run -a lintest/Example/Example &
+          sleep 15
+          pgrep -x Example >/dev/null || { echo "app exited early"; cat lintest/Example/data/*.log 2>/dev/null; exit 1; }
+          pkill -x Example || true
           test -d lintest/Example/data/profile
           echo "OK: Linux app ran; profile stored inside its own folder"
       - uses: actions/upload-artifact@v4
