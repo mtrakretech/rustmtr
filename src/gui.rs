@@ -778,10 +778,36 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 let _ = crate::config::write_settings(&cfg, &json);
                             }
                         }
-                        #[cfg(windows)]
-                        let _ = std::process::Command::new("notepad").arg(&json).spawn();
-                        #[cfg(not(windows))]
-                        crate::runtime::open_external(&json.display().to_string());
+                        // Open the app's own Settings screen (it has "Edit JSON…" for the raw file).
+                        // Running → ask it over its single-instance port; else start it with --settings.
+                        let asked = read_app(Path::new(&path))
+                            .filter(|c| c.single_instance && is_running(&c.name))
+                            .and_then(|c| std::net::TcpStream::connect(("127.0.0.1", crate::runtime::instance_port(&c.name))).ok())
+                            .map(|mut s| {
+                                use std::io::Write;
+                                s.write_all(b"settings").is_ok()
+                            })
+                            .unwrap_or(false);
+                        if !asked {
+                            let mut c = std::process::Command::new(&path);
+                            c.arg("--settings")
+                                .env_remove("RUSTPAKE_DEBUG_PORT")
+                                .env_remove("RUSTPAKE_PAGE")
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null());
+                            if let Some(d) = Path::new(&path).parent() {
+                                c.current_dir(d);
+                            }
+                            if let Err(e) = c.spawn() {
+                                let _ = webview.evaluate_script(&js_call("toast", format!("✖ Could not open settings: {e}")));
+                            } else {
+                                bg(p, Box::new(|| {
+                                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                                    "refreshApps()".into()
+                                }));
+                            }
+                        }
                     }
                     Ok(Msg::Shortcut { path }) => bg(
                         p,

@@ -1318,6 +1318,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         *g = Some(proxy.clone());
     }
 
+    // `--settings` (rustpake manager → ⚙): open the in-app Settings screen once the app is up.
+    let want_settings = std::env::args().any(|a| a == "--settings");
+    let mut settings_pending = want_settings;
     // ---- single instance ----------------------------------------------------------------------
     if cfg.single_instance {
         let port = instance_port(&cfg.name);
@@ -1339,6 +1342,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         if s.read(&mut buf).is_ok() {
                             if buf.starts_with(b"show") {
                                 let _ = p.send_event(UserEvent::Show);
+                            } else if buf.starts_with(b"settings") {
+                                // rustpake manager → ⚙ Settings: show the in-app Settings screen.
+                                let _ = p.send_event(UserEvent::Show);
+                                let _ = p.send_event(UserEvent::Ipc {
+                                    tab: None,
+                                    msg: "settings".into(),
+                                });
                             } else if buf.starts_with(b"quit") {
                                 // rustpake manager asks us to exit (before update / delete).
                                 let _ = p.send_event(UserEvent::Ipc {
@@ -1352,7 +1362,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             }
             Err(_) => {
                 if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
-                    let _ = s.write_all(b"show");
+                    let _ = s.write_all(if want_settings { b"settings" } else { b"show" });
                     return Ok(());
                 }
             }
@@ -1381,31 +1391,50 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         wb = wb.with_window_icon(Icon::from_rgba(rgba.clone(), *w, *h).ok());
     }
     let window = wb.build(&event_loop)?;
-    // Saved position no longer on any screen (monitor unplugged, resolution changed) → centre it.
-    if (state.width >= 200 || cfg.center) && !state.maximized {
-        let (cx, cy) = (state.x + 60, state.y + 20);
-        let on_screen = window.available_monitors().any(|m| {
-            let (p, s) = (m.position(), m.size());
-            cx >= p.x && cy >= p.y && cx < p.x + s.width as i32 && cy < p.y + s.height as i32
-        });
-        if !on_screen || cfg.center {
-            if let Some(m) = window
-                .current_monitor()
-                .or_else(|| window.primary_monitor())
-            {
+    // Centre every launch (`center`), or when the saved position is off-screen (monitor unplugged,
+    // resolution changed). Uses the size we asked for: before the window is shown GTK/X11 report a
+    // bogus outer size, and resizing to it made the window come back smaller / wider every launch.
+    if !state.maximized {
+        let has_state = state.width >= 200 && state.height >= 150;
+        // Point that picks the monitor: the saved window, else the mouse (where the user launched it).
+        let (cx, cy) = if has_state {
+            (state.x + 60, state.y + 20)
+        } else {
+            window
+                .cursor_position()
+                .map(|p| (p.x as i32, p.y as i32))
+                .unwrap_or((state.x + 60, state.y + 20))
+        };
+        let on_screen = has_state
+            && window.available_monitors().any(|m| {
                 let (p, s) = (m.position(), m.size());
-                // GTK reports 0×0 until the window is shown: fall back to the size we asked for.
-                let mut ws = window.outer_size();
-                if ws.width < 50 || ws.height < 50 {
-                    ws = if state.width >= 200 && state.height >= 150 {
-                        PhysicalSize::new(state.width, state.height)
-                    } else {
-                        LogicalSize::new(cfg.width, cfg.height).to_physical(m.scale_factor())
-                    };
+                cx >= p.x && cy >= p.y && cx < p.x + s.width as i32 && cy < p.y + s.height as i32
+            });
+        if cfg.center || (has_state && !on_screen) {
+            let m = window
+                .available_monitors()
+                .find(|m| {
+                    let (p, s) = (m.position(), m.size());
+                    cx >= p.x
+                        && cy >= p.y
+                        && cx < p.x + s.width as i32
+                        && cy < p.y + s.height as i32
+                })
+                .or_else(|| window.current_monitor())
+                .or_else(|| window.primary_monitor());
+            if let Some(m) = m {
+                let (p, s) = (m.position(), m.size());
+                let want: PhysicalSize<u32> = if has_state {
+                    PhysicalSize::new(state.width, state.height)
+                } else {
+                    LogicalSize::new(cfg.width, cfg.height).to_physical(m.scale_factor())
+                };
+                // keep it fully on this monitor (title bar / panels need some room)
+                let w = want.width.min(s.width * 95 / 100).max(300);
+                let h = want.height.min(s.height * 90 / 100).max(200);
+                if (w, h) != (want.width, want.height) {
+                    window.set_inner_size(PhysicalSize::new(w, h));
                 }
-                let w = ws.width.min(s.width);
-                let h = ws.height.min(s.height);
-                window.set_inner_size(PhysicalSize::new(w, h));
                 window.set_outer_position(PhysicalPosition::new(
                     p.x + (s.width as i32 - w as i32) / 2,
                     p.y + (s.height as i32 - h as i32) / 2,
@@ -1889,6 +1918,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 ));
                             }
                             render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                            if settings_pending {
+                                settings_pending = locked; // after the PIN, if locked
+                                if !locked {
+                                    todo.push(Action::Settings);
+                                }
+                            }
                             // Testing hook: show the floating toolbar without a mouse.
                             if let Some(v) = std::env::var_os("RUSTPAKE_SHOWBAR") {
                                 let _ = proxy.send_event(UserEvent::Ipc { tab: Some(0), msg: "hover".into() });
@@ -2144,6 +2179,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 if pin.as_deref() == Some(crate::config::pin_hash(arg).as_str()) {
                                     locked = false;
                                     LOCKED.store(false, std::sync::atomic::Ordering::Relaxed);
+                                    if settings_pending {
+                                        settings_pending = false;
+                                        todo.push(Action::Settings);
+                                    }
                                     BAR_LAST.lock().unwrap_or_else(|e| e.into_inner()).clear();
                                     render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                                     lock_fails = 0;
@@ -2743,7 +2782,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Action::SettingsJson => open_settings(settings.as_deref()),
                     Action::Settings => {
-                        if !locked {
+                        if locked {
+                            settings_pending = true; // opens right after the PIN
+                        } else {
                             let (lw, lh) = win_size(&window);
                             place(&set_view, rect(0.0, 0.0, lw, lh));
                             for t in &tabs {

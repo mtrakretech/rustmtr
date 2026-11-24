@@ -113,7 +113,7 @@ impl Default for AppConfig {
             restore_tabs: true,
             toolbar_scale: 1.0,
             toolbar_style: "hover".into(),
-            center: false,
+            center: true,
             multi_account: true,
             lock_pin: None,
             lock_pin_len: 0,

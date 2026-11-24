@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.4 — 2026-11-24
+- Apps reopen at the size you left them (Linux: they came back smaller / wider every launch)
+- **Start in the centre** is on by default and centres every launch: on the monitor the window was on,
+  or the one under the mouse for a new app; windows always fit on the monitor
+- Manager → ⚙ Settings opens the app's own Settings screen (starts the app if needed, after the PIN if
+  locked); the raw JSON is still there under "Edit JSON…"
+
 ## v1.1.3 — 2026-11-24
 - Linux: **Pin on top works** — apps run through XWayland on Wayland desktops (GNOME/KDE ignore
   "always on top" and window positions for native Wayland apps); `RUSTPAKE_WAYLAND=1` keeps native Wayland
