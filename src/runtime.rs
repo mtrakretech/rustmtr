@@ -212,6 +212,10 @@ enum UserEvent {
     HideBarNow(u64),
     /// Periodic check for the PIN lock timeout.
     Tick,
+    /// A download finished (ok, saved file path).
+    Downloaded(bool, String),
+    /// Message for the user, shown as a toast in the active tab.
+    Notice(String),
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1038,41 +1042,34 @@ fn build_child_layer(b: WebViewBuilder, window: &Window, top: bool) -> wry::Resu
         let existing = vbox
             .children()
             .into_iter()
-            .find_map(|w| w.downcast::<gtk::ScrolledWindow>().ok())
-            .and_then(|sw| sw.child())
-            .and_then(|vp| vp.downcast::<gtk::Viewport>().ok())
-            .and_then(|vp| vp.child())
+            .find_map(|w| w.downcast::<gtk::Layout>().ok())
+            .and_then(|l| l.children().into_iter().next())
             .and_then(|o| o.downcast::<gtk::Overlay>().ok());
         let overlay = existing.unwrap_or_else(|| {
-            // ScrolledWindow with External policy: the window can shrink below the
-            // views' current size (a bare GtkFixed would force its children's size on it).
-            let sw = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
-            sw.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
-            sw.set_overlay_scrolling(false);
-            sw.set_shadow_type(gtk::ShadowType::None);
-            // No edge shading ("undershoot") / frame from the theme over the page.
-            let css = gtk::CssProvider::new();
-            let _ = css.load_from_data(
-                b"scrolledwindow, viewport { border: 0; background: none; }\n\
-                  scrolledwindow undershoot, scrolledwindow overshoot { background: none; box-shadow: none; }",
-            );
-            for w in [sw.upcast_ref::<gtk::Widget>()] {
-                w.style_context()
-                    .add_provider(&css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-            }
-            if let Some(screen) = gtk::gdk::Screen::default() {
-                gtk::StyleContext::add_provider_for_screen(
-                    &screen,
-                    &css,
-                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-                );
-            }
+            // GtkLayout: the window can shrink below the views' current size (a bare GtkFixed
+            // would force its children's size on it). Not a GtkScrolledWindow — that one
+            // handles (kinetic) scroll events itself, so pages stopped scrolling.
+            let lay = gtk::Layout::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
             let o = gtk::Overlay::new();
             o.add(&gtk::Fixed::new());
             let upper = gtk::Fixed::new();
             o.add_overlay(&upper);
             o.set_overlay_pass_through(&upper, true);
-            sw.add(&o);
+            lay.put(&o, 0, 0);
+            // The overlay always fills the layout (GtkLayout gives children only their request).
+            let o2 = o.clone();
+            lay.connect_size_allocate(move |l, a| {
+                let (w, h) = (a.width(), a.height());
+                if o2.size_request() != (w, h) {
+                    // A resize queued inside size-allocate is dropped: do it right after.
+                    let (o3, l3) = (o2.clone(), l.clone());
+                    gtk::glib::idle_add_local_once(move || {
+                        o3.set_size_request(w, h);
+                        l3.set_size(w.max(1) as u32, h.max(1) as u32);
+                    });
+                }
+            });
+            let sw = lay;
             vbox.pack_start(&sw, true, true, 0);
             let id = window.id();
             let last = std::cell::Cell::new((0, 0));
@@ -1124,7 +1121,7 @@ fn make_tab(
         .inject_js
         .as_ref()
         .map(|js| format!("document.addEventListener('DOMContentLoaded',()=>{{\n{js}\n}});"));
-    let (p1, p2) = (c.proxy.clone(), c.proxy.clone());
+    let (p1, p2, p3) = (c.proxy.clone(), c.proxy.clone(), c.proxy.clone());
     let (int1, int2) = (c.internal.clone(), c.internal.clone());
     let (ext_links, tabs) = (c.cfg.external_links, c.cfg.tabs);
     // Linux: WebKitGTK has no profile names — each extra account gets its own WebContext
@@ -1189,9 +1186,10 @@ fn make_tab(
             if !is_http(&url) || auth || features.size.is_some() {
                 return NewWindowResponse::Allow;
             }
-            if ext_links && !host_matches(&url, &int2.read().unwrap_or_else(|e| e.into_inner())) {
-                open_external(&url);
-            } else if tabs {
+            // Popups / target=_blank stay inside the app (new tab), even for other sites —
+            // only plain link clicks to other sites go to the browser (`external_links`).
+            let _ = (ext_links, &int2);
+            if tabs {
                 let _ = p2.send_event(UserEvent::NewTab(url, Some(account)));
             } else {
                 let _ = p2.send_event(UserEvent::Load { tab: id, url });
@@ -1211,7 +1209,27 @@ fn make_tab(
                     .unwrap_or_else(|| "download".into());
                 *path = dl.join(name);
             }
+            // WebKitGTK 4.1's webkit_download_set_destination takes a URI, but wry passes the
+            // plain path — the download then fails silently. Hand wry a file:// URI instead.
+            #[cfg(target_os = "linux")]
+            if let Ok(uri) = gtk::glib::filename_to_uri(&*path, None) {
+                *path = PathBuf::from(uri.as_str());
+            }
             true
+        })
+        .with_download_completed_handler(move |_url, path, ok| {
+            let name = path
+                .as_ref()
+                .map(|p| {
+                    let s = p.display().to_string();
+                    #[cfg(target_os = "linux")]
+                    let s = gtk::glib::filename_from_uri(&s)
+                        .map(|(f, _)| f.display().to_string())
+                        .unwrap_or(s);
+                    s
+                })
+                .unwrap_or_default();
+            let _ = p3.send_event(UserEvent::Downloaded(ok, name));
         });
     build_child(b, window)
 }
@@ -1775,6 +1793,33 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         .map(|b| format!("data:image/png;base64,{}", ext::b64(b)))
         .unwrap_or_default();
 
+    let mut last_dl = (String::new(), std::time::Instant::now());
+    // Linux: YouTube & co. need the GStreamer H.264 / VP9 / AV1 parsers (gstreamer1.0-plugins-bad).
+    #[cfg(target_os = "linux")]
+    {
+        let p = proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            let missing: Vec<&str> = ["h264parse", "vp9parse"]
+                .into_iter()
+                .filter(|e| {
+                    !std::process::Command::new("gst-inspect-1.0")
+                        .arg(e)
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(true)
+                })
+                .collect();
+            if !missing.is_empty() {
+                applog(&format!("missing GStreamer elements: {missing:?}"));
+                let _ = p.send_event(UserEvent::Notice(
+                    "Videos need GStreamer codecs — run: <kbd>sudo apt install gstreamer1.0-plugins-bad gstreamer1.0-libav</kbd>".into(),
+                ));
+            }
+        });
+    }
     event_loop.run(
         move |event, target: &EventLoopWindowTarget<UserEvent>, control_flow| {
             *control_flow = ControlFlow::Wait;
@@ -2437,6 +2482,37 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     pending_loads = pending_loads.saturating_sub(1);
                     if pending_loads == 0 {
                         let _ = proxy.send_event(UserEvent::ExtsChanged);
+                    }
+                }
+                UserEvent::Notice(msg) => {
+                    if let Some(t) = tabs.get(active) {
+                        let _ = t.view.evaluate_script(&format!(
+                            "window.__rpToast && __rpToast({}, 12000)",
+                            serde_json::to_string(&msg).unwrap_or_default()
+                        ));
+                    }
+                }
+                UserEvent::Downloaded(ok, file) => {
+                    // One WebKit context, a handler per tab: the same download reports once per tab.
+                    if last_dl.0 == file && last_dl.1.elapsed().as_secs() < 3 {
+                        return;
+                    }
+                    last_dl = (file.clone(), std::time::Instant::now());
+                    applog(&format!("download {} {file}", if ok { "saved" } else { "FAILED" }));
+                    if let Some(t) = tabs.get(active) {
+                        let name = Path::new(&file)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let msg = if ok {
+                            format!("Downloaded <b>{}</b> to Downloads", name.replace('<', "&lt;"))
+                        } else {
+                            "Download failed".to_string()
+                        };
+                        let _ = t.view.evaluate_script(&format!(
+                            "window.__rpToast && __rpToast({}, 4000)",
+                            serde_json::to_string(&msg).unwrap_or_default()
+                        ));
                     }
                 }
                 UserEvent::Tick => {

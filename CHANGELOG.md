@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.5 — 2026-11-25
+- Linux: downloads are saved again (to Downloads, with a "Downloaded …" message) — WebKitGTK needs a
+  file:// destination
+- Linux: pages scroll normally (the tab area is no longer inside a GtkScrolledWindow)
+- Popups and new-window links (sign-in windows, target=_blank) open inside the app instead of the browser
+- Linux: a message tells you when the GStreamer codecs videos need (YouTube) are missing:
+  `sudo apt install gstreamer1.0-plugins-bad gstreamer1.0-libav`
+
 ## v1.1.4 — 2026-11-24
 - Apps reopen at the size you left them (Linux: they came back smaller / wider every launch)
 - **Start in the centre** is on by default and centres every launch: on the monitor the window was on,
