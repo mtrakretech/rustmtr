@@ -973,10 +973,32 @@ fn allow_host(internal: &Internal, url: &str) {
     if let Some(h) = host_of(url) {
         if let Ok(mut v) = internal.write() {
             let d = base_domain(&h);
-            if !v.contains(&d) {
-                v.push(d);
+            for a in std::iter::once(d.as_str()).chain(site_aliases(&d).iter().copied()) {
+                if !v.iter().any(|x| x == a) {
+                    v.push(a.to_string());
+                }
             }
         }
+    }
+}
+
+/// Other domains that belong to the same site (short links, media / image hosts).
+fn site_aliases(domain: &str) -> &'static [&'static str] {
+    match domain {
+        "youtube.com" | "youtu.be" => &[
+            "youtube.com",
+            "youtu.be",
+            "youtube-nocookie.com",
+            "ytimg.com",
+            "googlevideo.com",
+        ],
+        "telegram.org" | "t.me" => &["telegram.org", "t.me", "telegram.me"],
+        "twitter.com" | "x.com" => &["twitter.com", "x.com", "t.co", "twimg.com"],
+        "whatsapp.com" | "whatsapp.net" => &["whatsapp.com", "whatsapp.net", "wa.me"],
+        "facebook.com" | "fb.com" => &["facebook.com", "fb.com", "fbcdn.net", "messenger.com"],
+        "instagram.com" => &["instagram.com", "cdninstagram.com"],
+        "discord.com" => &["discord.com", "discord.gg", "discordapp.com"],
+        _ => &[],
     }
 }
 
@@ -1168,16 +1190,6 @@ fn make_tab(
                 msg: req.body().clone(),
             });
         })
-        .with_navigation_handler(move |url| {
-            if ext_links
-                && is_http(&url)
-                && !host_matches(&url, &int1.read().unwrap_or_else(|e| e.into_inner()))
-            {
-                open_external(&url);
-                return false;
-            }
-            true
-        })
         .with_new_window_req_handler(move |url, features| {
             // Real popup (keeps window.opener) for sign-in flows and sized window.open() calls.
             let auth = AUTH_HOSTS
@@ -1231,7 +1243,57 @@ fn make_tab(
                 .unwrap_or_default();
             let _ = p3.send_event(UserEvent::Downloaded(ok, name));
         });
-    build_child(b, window)
+    // Plain link clicks to other sites → default browser (`external_links`).
+    // Windows: NavigationStarting is top-level only.
+    #[cfg(not(target_os = "linux"))]
+    let b = b.with_navigation_handler(move |url| {
+        if ext_links
+            && is_http(&url)
+            && !host_matches(&url, &int1.read().unwrap_or_else(|e| e.into_inner()))
+        {
+            open_external(&url);
+            return false;
+        }
+        true
+    });
+    let view = build_child(b, window)?;
+    // Linux: wry's navigation handler also fires for every iframe (ads, Google sign-in helper
+    // frames), which sent those to the browser and broke YouTube sign-in. Only real link clicks
+    // in the page count; redirects and iframes stay inside.
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::Cast;
+        use webkit2gtk::{
+            NavigationPolicyDecisionExt, NavigationType, PolicyDecisionExt, PolicyDecisionType,
+            URIRequestExt, WebViewExt,
+        };
+        use wry::WebViewExtUnix;
+        view.webview().connect_decide_policy(move |_, d, t| {
+            if !ext_links || t != PolicyDecisionType::NavigationAction {
+                return false;
+            }
+            let Some(nd) = d.downcast_ref::<webkit2gtk::NavigationPolicyDecision>() else {
+                return false;
+            };
+            let Some(a) = nd.navigation_action() else {
+                return false;
+            };
+            if a.navigation_type() != NavigationType::LinkClicked {
+                return false;
+            }
+            let Some(url) = a.request().and_then(|r| r.uri()).map(|u| u.to_string()) else {
+                return false;
+            };
+            if is_http(&url) && !host_matches(&url, &int1.read().unwrap_or_else(|e| e.into_inner()))
+            {
+                open_external(&url);
+                d.ignore();
+                return true;
+            }
+            false
+        });
+    }
+    Ok(view)
 }
 
 fn make_bar(web: &mut WebContext, window: &Window, c: &Ctx, bounds: Rect) -> wry::Result<WebView> {
@@ -1477,7 +1539,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut internal: Vec<String> = cfg.allow_hosts.clone();
     for u in std::iter::once(&cfg.url).chain(cfg.tab_urls.iter()) {
         if let Some(h) = host_of(u) {
-            internal.push(base_domain(&h));
+            let d = base_domain(&h);
+            internal.extend(site_aliases(&d).iter().map(|a| a.to_string()));
+            internal.push(d);
         }
     }
     internal.extend(AUTH_HOSTS.iter().map(|s| s.to_string()));
