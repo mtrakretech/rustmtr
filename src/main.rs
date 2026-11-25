@@ -24,6 +24,36 @@ fn main() {
     {
         std::env::set_var("GDK_BACKEND", "x11");
     }
+    // Linux + NVIDIA driver: WebKitGTK video stalls with the NVDEC GStreamer decoders
+    // (gstreamer1.0-plugins-bad) and its DMA-BUF renderer → use the software decoders / plain
+    // renderer. Users can override either variable themselves.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia").exists() {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        let nv = [
+            "nvh264dec",
+            "nvh265dec",
+            "nvav1dec",
+            "nvvp8dec",
+            "nvvp9dec",
+            "nvh264sldec",
+            "nvh265sldec",
+            "nvav1sldec",
+            "nvvp9sldec",
+            "nvmpegvideodec",
+            "nvmpeg2videodec",
+            "nvmpeg4videodec",
+        ]
+        .map(|d| format!("{d}:NONE"))
+        .join(",");
+        let rank = match std::env::var("GST_PLUGIN_FEATURE_RANK") {
+            Ok(r) if !r.is_empty() => format!("{nv},{r}"),
+            _ => nv,
+        };
+        std::env::set_var("GST_PLUGIN_FEATURE_RANK", rank);
+    }
     match config::read_embedded() {
         Some(cfg) => {
             if let Err(e) = runtime::run(cfg) {
