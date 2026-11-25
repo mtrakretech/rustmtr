@@ -8,7 +8,9 @@ Owner: MTR. Main target: **Windows 10/11**. Local checkout: `E:\rustmtr\rustmtr`
   builds and publishes `rustpake.exe`, `rustpake-setup.msi` (WiX v5, `installer/rustpake.wxs`),
   `rustpake-portable.zip` (+ `rustpake.portable` marker) and `Telegram.zip`.
 - After every release's CI finishes, download its assets to `E:\rustmtr\releases\vX.Y.Z\`
-  (`gh release download vX.Y.Z -R mtrakretech/rustmtr --clobber`).
+  (`gh release download vX.Y.Z -R mtrakretech/rustmtr --clobber`). On Linux (`~/Projects/rustmtr/releases/vX.Y.Z/`)
+  always follow with `chmod +x rustpake-linux-x86_64` — GitHub downloads drop the executable bit, and the
+  file manager then says "Could Not Display … no app for Executable files".
 - Bump `version` in `Cargo.toml` + add a `CHANGELOG.md` entry for every release.
 - `cargo build --release` must have **0 warnings**; `cargo test` must pass; `cargo fmt`.
 - Embedded HTML/JS lives in Rust raw strings. After editing JS, extract it and run `node --check` on it
