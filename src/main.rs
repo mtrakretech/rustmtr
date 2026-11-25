@@ -24,14 +24,11 @@ fn main() {
     {
         std::env::set_var("GDK_BACKEND", "x11");
     }
-    // Linux + NVIDIA driver: WebKitGTK video stalls with the NVDEC GStreamer decoders
-    // (gstreamer1.0-plugins-bad) and its DMA-BUF renderer → use the software decoders / plain
-    // renderer. Users can override either variable themselves.
+    // Linux + NVIDIA driver: keep WebKitGTK off the NVDEC GStreamer decoders
+    // (gstreamer1.0-plugins-bad) → software decoders. (WEBKIT_DISABLE_DMABUF_RENDERER is NOT
+    // used: with it the app segfaults as soon as a YouTube video starts.)
     #[cfg(target_os = "linux")]
     if std::path::Path::new("/proc/driver/nvidia").exists() {
-        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
         let nv = [
             "nvh264dec",
             "nvh265dec",
