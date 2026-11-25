@@ -58,6 +58,9 @@ pub struct AppConfig {
     pub tab_urls: Vec<String>,
     /// Reopen the tabs that were open last time.
     pub restore_tabs: bool,
+    /// Unload a background tab after this many minutes unused (0 = never). Frees its memory;
+    /// it reloads when you open it again. Tabs playing sound are kept.
+    pub sleep_tabs_after: u64,
     /// Extra size factor for the top bar (1.0 = Chrome-like 40px; Windows DPI scaling is applied on top).
     pub toolbar_scale: f64,
     /// "hover": floating controls that appear at the top edge (default), "bar": fixed top bar.
@@ -105,6 +108,7 @@ impl Default for AppConfig {
             disable_context_menu: false,
             extensions: vec![],
             disabled_extensions: vec![],
+            sleep_tabs_after: 10,
             hidden_extensions: vec![],
             portable: true,
             shared_extensions: true,

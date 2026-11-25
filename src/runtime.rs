@@ -251,6 +251,11 @@ struct Tab {
     title: String,
     url: String,
     icon: String,
+    /// Asleep: page unloaded to save memory (restored-but-unopened or idle tab); loads `url`
+    /// again when activated.
+    asleep: std::cell::Cell<bool>,
+    /// When this tab was last the active one.
+    seen: std::cell::Cell<std::time::Instant>,
 }
 
 #[derive(Clone)]
@@ -1356,6 +1361,10 @@ fn make_tab(
             let tries = std::rc::Rc::new(std::cell::Cell::new(0u32));
             view.webview()
                 .connect_web_process_terminated(move |wv, reason| {
+                    // Ended on purpose (sleeping tab): it reloads when opened again.
+                    if reason == webkit2gtk::WebProcessTerminationReason::TerminatedByApi {
+                        return;
+                    }
                     applog(&format!(
                         "web process terminated: {reason:?} ({})",
                         wv.uri().unwrap_or_default()
@@ -1771,13 +1780,15 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     0
                 };
+            // Restored background tabs stay asleep until opened (like Chrome).
+            let sleep = i != active;
             let view = make_tab(
                 &mut web,
                 &window,
                 &c,
                 next_id,
                 account,
-                u,
+                if sleep { "about:blank" } else { u },
                 rect(0.0, top, w, h - top),
             )?;
             let _ = view.zoom(state.zoom);
@@ -1791,6 +1802,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 title: String::new(),
                 url: u.clone(),
                 icon: String::new(),
+                asleep: std::cell::Cell::new(sleep),
+                seen: std::cell::Cell::new(std::time::Instant::now()),
             });
             next_id += 1;
         }
@@ -2176,6 +2189,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     title: String::new(),
                                     url,
                                     icon: String::new(),
+                                    asleep: std::cell::Cell::new(false),
+                                    seen: std::cell::Cell::new(std::time::Instant::now()),
                                 });
                                 next_id += 1;
                                 active = tabs.len() - 1;
@@ -2266,6 +2281,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     (tab, serde_json::from_str::<(String, String, String)>(arg))
                                 {
                                     if let Some(t) = tabs.iter_mut().find(|t| t.id == id) {
+                                        if t.asleep.get() || url == "about:blank" {
+                                            return;
+                                        }
                                         t.title = title;
                                         t.url = url;
                                         t.icon = icon;
@@ -2822,6 +2840,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 UserEvent::Tick => {
+                    sleep_idle_tabs(&tabs, active, cfg.sleep_tabs_after);
                     if !locked
                         && pin.is_some()
                         && lock_timeout > 0
@@ -3547,7 +3566,39 @@ fn activate(tabs: &[Tab], i: usize) {
         vis(&t.view, j == i);
     }
     if let Some(t) = tabs.get(i) {
+        t.seen.set(std::time::Instant::now());
+        if t.asleep.replace(false) {
+            let _ = t.view.load_url(&t.url);
+        }
         let _ = t.view.focus();
+    }
+}
+
+/// Put background tabs unused for `minutes` to sleep: their page is unloaded (Linux: the web
+/// process is ended, freeing all of its memory). Tabs playing sound stay awake.
+fn sleep_idle_tabs(tabs: &[Tab], active: usize, minutes: u64) {
+    if minutes == 0 {
+        return;
+    }
+    for (i, t) in tabs.iter().enumerate() {
+        if i == active || t.asleep.get() || t.seen.get().elapsed().as_secs() < minutes * 60 {
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use webkit2gtk::WebViewExt;
+            use wry::WebViewExtUnix;
+            let wv = t.view.webview();
+            if wv.is_playing_audio() {
+                continue;
+            }
+            t.asleep.set(true);
+            wv.terminate_web_process();
+            applog(&format!("tab asleep: {}", t.url));
+        }
+        // Windows: WebView2 can't tell if a tab plays sound through wry → leave it.
+        #[cfg(not(target_os = "linux"))]
+        let _ = t;
     }
 }
 

@@ -81,6 +81,7 @@ kbd{font:600 11.5px "Segoe UI",sans-serif;padding:2px 7px;border-radius:6px;back
     <div class="row"><div class="t"><b>Disable right-click menu</b></div><label class="sw"><input type="checkbox" id="disable_context_menu"><i></i></label></div>
     <div class="row"><div class="t"><b>DevTools</b><span>Ctrl+Shift+I</span></div><label class="sw"><input type="checkbox" id="devtools"><i></i></label></div>
     <div class="row"><div class="t"><b>Default zoom</b></div><select class="s" id="zoom"><option value="0.75">75%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></div>
+    <div class="row"><div class="t"><b>Sleep unused tabs</b><span>Frees memory; the tab reloads when opened. Not while playing sound. (restart)</span></div><select class="s" id="sleep_tabs_after"><option value="0">Never</option><option value="2">After 2 min</option><option value="5">After 5 min</option><option value="10">After 10 min</option><option value="30">After 30 min</option><option value="60">After 1 hour</option></select></div>
     <label class="l">User agent (empty = default)</label><input type="text" id="user_agent" placeholder="e.g. a phone user agent for the mobile layout">
   </div>
   <div class="card full"><h2>🧩 Extensions <span class="st" id="xst"></span></h2><p class="d">Extensions assigned to this app. Turn them on or off, open their page or options, or remove them — like chrome://extensions.</p>
@@ -95,7 +96,7 @@ kbd{font:600 11.5px "Segoe UI",sans-serif;padding:2px 7px;border-radius:6px;back
 <script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
 const BOOLS = ['tabs', 'center','maximized','always_on_top','tray','start_hidden','autostart','toolbar','restore_tabs','multi_account','external_links','disable_context_menu','devtools'];
-const SELS = ['toolbar_style','toolbar_scale','zoom','lock_timeout'];
+const SELS = ['toolbar_style','toolbar_scale','zoom','lock_timeout','sleep_tabs_after'];
 let hasPin = false, KEYS = [];
 const comboOf = (e) => {
   let k = e.key; if (!k || ['Control', 'Shift', 'Alt', 'Meta'].includes(k)) return '';

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.11 — 2026-11-25
+- Much less memory with many tabs: restored tabs stay asleep until you open them, and background tabs
+  unused for 10 minutes go to sleep (Linux: their web process ends, freeing all of its memory) and
+  reload when opened. Tabs playing sound stay awake. Settings → Pages → "Sleep unused tabs" (Never … 1 hour)
+- Test: 4 YouTube tabs at start 828 MB instead of ~2 GB
+
 ## v1.1.10 — 2026-11-25
 - Linux: less memory — the toolbar, lock screen, Settings and extension pages now share one web
   process instead of one each (~45-70 MB saved per view; 7 processes → 3-4 for an app with extensions)
