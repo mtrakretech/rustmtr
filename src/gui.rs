@@ -102,11 +102,26 @@ fn usage(paths: &[String]) -> serde_json::Value {
                 .rsplit_once(')')
                 .and_then(|(_, r)| r.split_whitespace().nth(1)?.parse().ok())
                 .unwrap_or(0);
-            let rss = std::fs::read_to_string(e.path().join("statm"))
+            // PSS: shared libraries split between the processes that use them. RSS counts them
+            // once per WebKit process, which doubled an app's RAM figure.
+            let pss = std::fs::read_to_string(e.path().join("smaps_rollup"))
                 .ok()
-                .and_then(|s| s.split_whitespace().nth(1)?.parse::<f64>().ok())
-                .unwrap_or(0.0)
-                * page;
+                .and_then(|t| {
+                    t.lines()
+                        .find_map(|l| l.strip_prefix("Pss:"))?
+                        .split_whitespace()
+                        .next()?
+                        .parse::<f64>()
+                        .ok()
+                })
+                .map(|kb| kb * 1024.0);
+            let rss = pss.unwrap_or_else(|| {
+                std::fs::read_to_string(e.path().join("statm"))
+                    .ok()
+                    .and_then(|s| s.split_whitespace().nth(1)?.parse::<f64>().ok())
+                    .unwrap_or(0.0)
+                    * page
+            });
             procs.push((pid, ppid, exe, rss));
         }
     }

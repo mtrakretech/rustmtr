@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.10 — 2026-11-25
+- Linux: less memory — the toolbar, lock screen, Settings and extension pages now share one web
+  process instead of one each (~45-70 MB saved per view; 7 processes → 3-4 for an app with extensions)
+- Linux: the dashboard's RAM figure is real (PSS): it counted shared libraries once per process, so
+  an app looked about twice as big as it is
+
 ## v1.1.9 — 2026-11-25
 - Same as v1.1.8, whose Windows build failed (a Linux-only setting broke it)
 

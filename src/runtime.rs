@@ -1087,6 +1087,37 @@ fn base_builder<'a>(web: &'a mut WebContext, c: &Ctx) -> WebViewBuilder<'a> {
     b
 }
 
+// Linux: every WebKitGTK view gets its own web process (~45-70 MB each). The app's own small
+// views (toolbar, lock, settings, extension pages) share one process instead.
+#[cfg(target_os = "linux")]
+thread_local! {
+    static UI_PROC: std::cell::RefCell<Option<webkit2gtk::WebView>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Builder for an app-UI view: shares the UI web process (Linux).
+fn ui_builder(b: WebViewBuilder) -> WebViewBuilder {
+    #[cfg(target_os = "linux")]
+    if let Some(v) = UI_PROC.with(|p| p.borrow().clone()) {
+        use wry::WebViewBuilderExtUnix;
+        return b.with_related_view(v);
+    }
+    b
+}
+
+/// Build an app-UI view (see `ui_builder`); the first one becomes the shared process.
+fn build_ui(b: WebViewBuilder, window: &Window, top: bool) -> wry::Result<WebView> {
+    let v = build_child_layer(ui_builder(b), window, top)?;
+    #[cfg(target_os = "linux")]
+    UI_PROC.with(|p| {
+        use wry::WebViewExtUnix;
+        let mut p = p.borrow_mut();
+        if p.is_none() {
+            *p = Some(v.webview());
+        }
+    });
+    Ok(v)
+}
+
 fn build_child(b: WebViewBuilder, window: &Window) -> wry::Result<WebView> {
     build_child_layer(b, window, false)
 }
@@ -1382,7 +1413,7 @@ fn start_backgrounds(
             continue;
         };
         let b = base_builder(web, c).with_bounds(rect(0.0, 0.0, 1.0, 1.0));
-        match build_child(b, window) {
+        match build_ui(b, window, false) {
             Ok(v) => {
                 let _ = v.set_visible(false);
                 crate::extlinux::attach_page(&v.webview(), &id, true);
@@ -1421,7 +1452,7 @@ fn make_bar(web: &mut WebContext, window: &Window, c: &Ctx, bounds: Rect) -> wry
                 msg: req.body().clone(),
             });
         });
-    build_child_layer(b, window, true)
+    build_ui(b, window, true)
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
@@ -1794,7 +1825,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         msg: req.body().clone(),
                     });
                 });
-            build_child_layer(b, &window, true)?
+            build_ui(b, &window, true)?
         };
         // In-app Settings screen (⋮ → Settings…): PIN, window, toolbar, pages.
         set_view = {
@@ -1813,7 +1844,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         msg: req.body().clone(),
                     });
                 });
-            build_child_layer(b, &window, true)?
+            build_ui(b, &window, true)?
         };
     }
 
@@ -3000,7 +3031,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             // Linux: the chrome.* shim must be in place before the page loads.
                             #[cfg(not(target_os = "linux"))]
                             let b = b.with_url(&url);
-                            match build_child(b, &pwin) {
+                            match build_ui(b, &pwin, false) {
                                 Ok(v) => {
                                     #[cfg(target_os = "linux")]
                                     {
