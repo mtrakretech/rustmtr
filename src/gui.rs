@@ -27,6 +27,7 @@ enum Msg {
     Kill { path: String },
     Usage { paths: Vec<String> },
     Settings { path: String },
+    ExtOptions { path: String, id: String },
     Shortcut { path: String },
     Exts { root: String },
     ExtAdd { root: String, link: String },
@@ -806,6 +807,33 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     std::thread::sleep(std::time::Duration::from_millis(1500));
                                     "refreshApps()".into()
                                 }));
+                            }
+                        }
+                    }
+                    Ok(Msg::ExtOptions { path, id }) => {
+                        // The extension's options page lives inside an app that uses it.
+                        let asked = read_app(Path::new(&path))
+                            .filter(|c| c.single_instance && is_running(&c.name))
+                            .and_then(|c| std::net::TcpStream::connect(("127.0.0.1", crate::runtime::instance_port(&c.name))).ok())
+                            .map(|mut s| {
+                                use std::io::Write;
+                                s.write_all(format!("extopts:{id}").as_bytes()).is_ok()
+                            })
+                            .unwrap_or(false);
+                        if !asked {
+                            let mut c = std::process::Command::new(&path);
+                            c.arg("--ext-options")
+                                .arg(&id)
+                                .env_remove("RUSTPAKE_DEBUG_PORT")
+                                .env_remove("RUSTPAKE_PAGE")
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null());
+                            if let Some(d) = Path::new(&path).parent() {
+                                c.current_dir(d);
+                            }
+                            if let Err(e) = c.spawn() {
+                                let _ = webview.evaluate_script(&js_call("toast", format!("✖ Could not open the app: {e}")));
                             }
                         }
                     }

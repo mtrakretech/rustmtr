@@ -8,6 +8,8 @@
 
 mod config;
 mod ext;
+#[cfg(target_os = "linux")]
+mod extlinux;
 mod gui;
 mod pack;
 mod runtime;

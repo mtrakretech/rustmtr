@@ -302,6 +302,10 @@ pub struct ExtInfo {
 impl ExtInfo {
     fn page(&self, url: &Option<String>) -> Option<String> {
         let u = url.clone()?;
+        // Linux: served by the app itself (extlinux.rs), not by the browser engine.
+        #[cfg(not(windows))]
+        return Some(u.replacen("chrome-extension://", "rpext://", 1));
+        #[cfg(windows)]
         Some(match &self.rt_id {
             Some(rt) => u.replacen(
                 &format!("chrome-extension://{}/", self.id),

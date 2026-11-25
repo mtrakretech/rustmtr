@@ -214,6 +214,8 @@ enum UserEvent {
     Tick,
     /// A download finished (ok, saved file path).
     Downloaded(bool, String),
+    /// Linux: an extension page asked for its options page / a new tab.
+    ExtRequest,
     /// Message for the user, shown as a toast in the active tab.
     Notice(String),
 }
@@ -1268,6 +1270,10 @@ fn make_tab(
             URIRequestExt, WebViewExt,
         };
         use wry::WebViewExtUnix;
+        // Extension content scripts: added after the view started loading → load again.
+        if crate::extlinux::attach_tab(&view.webview()) {
+            view.webview().load_uri(url);
+        }
         // A crashed web process leaves the last frame on screen (looks frozen): log it and
         // reload the page (at most a few times in a row).
         {
@@ -1310,6 +1316,55 @@ fn make_tab(
         });
     }
     Ok(view)
+}
+
+/// Linux: (re)start the background pages so exactly the enabled extensions have one.
+#[cfg(target_os = "linux")]
+fn start_backgrounds(
+    web: &mut WebContext,
+    window: &Window,
+    c: &Ctx,
+    mut old: Vec<(String, WebView)>,
+) -> Vec<(String, WebView)> {
+    use wry::WebViewExtUnix;
+    let want = crate::extlinux::enabled();
+    old.retain(|(id, _)| want.contains(id));
+    for id in want {
+        if old.iter().any(|(x, _)| *x == id) {
+            continue;
+        }
+        let Some(url) = crate::extlinux::background_url(&id) else {
+            continue;
+        };
+        let b = base_builder(web, c).with_bounds(rect(0.0, 0.0, 1.0, 1.0));
+        match build_child(b, window) {
+            Ok(v) => {
+                let _ = v.set_visible(false);
+                crate::extlinux::attach_page(&v.webview(), &id, true);
+                let _ = v.load_url(&url);
+                old.push((id, v));
+            }
+            Err(e) => applog(&format!("extension background {id}: {e}")),
+        }
+    }
+    old
+}
+
+/// Linux: content scripts are fixed per view → re-create the tabs' scripts by reloading
+/// them after an extension was enabled / disabled / removed.
+#[cfg(target_os = "linux")]
+fn reload_ext_tabs(tabs: &[Tab]) {
+    use webkit2gtk::{UserContentManagerExt, WebViewExt};
+    use wry::WebViewExtUnix;
+    for t in tabs {
+        let wv = t.view.webview();
+        if let Some(ucm) = wv.user_content_manager() {
+            ucm.remove_all_scripts();
+            ucm.remove_all_style_sheets();
+        }
+        crate::extlinux::attach_tab(&wv);
+        wv.reload();
+    }
 }
 
 fn make_bar(web: &mut WebContext, window: &Window, c: &Ctx, bounds: Rect) -> wry::Result<WebView> {
@@ -1358,6 +1413,14 @@ fn win_size(w: &Window) -> (f64, f64) {
 #[cfg(target_os = "linux")]
 static RELAYOUT: std::sync::Mutex<Option<EventLoopProxy<UserEvent>>> = std::sync::Mutex::new(None);
 
+/// Linux extension shim: wake the event loop for `extlinux::take_requests`.
+#[cfg(target_os = "linux")]
+pub fn ext_request() {
+    if let Some(p) = RELAYOUT.lock().ok().and_then(|g| g.clone()) {
+        let _ = p.send_event(UserEvent::ExtRequest);
+    }
+}
+
 pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = cfg.data_dir();
     std::fs::create_dir_all(&data_dir)?;
@@ -1383,6 +1446,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut exts: Vec<ExtInfo> =
         ext::list(&ext_dir, &cfg.disabled_extensions, Some(&cfg.extensions));
+    #[cfg(target_os = "linux")]
+    {
+        crate::extlinux::set_storage_dir(data_dir.join("ext_storage"));
+        crate::extlinux::set_exts(&ext_dir, &exts);
+    }
 
     let state_file: PathBuf = data_dir.join("window.json");
     let session_file: PathBuf = data_dir.join("session.json");
@@ -1417,6 +1485,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     // `--settings` (rustpake manager → ⚙): open the in-app Settings screen once the app is up.
     let want_settings = std::env::args().any(|a| a == "--settings");
     let mut settings_pending = want_settings;
+    // rustpake manager → extension "Options": open that extension's options page once ready.
+    let mut ext_opts_pending: Option<String> = {
+        let a: Vec<String> = std::env::args().collect();
+        a.iter()
+            .position(|x| x == "--ext-options")
+            .and_then(|i| a.get(i + 1).cloned())
+    };
     // ---- single instance ----------------------------------------------------------------------
     if cfg.single_instance {
         let port = instance_port(&cfg.name);
@@ -1434,9 +1509,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 let p = proxy.clone();
                 std::thread::spawn(move || {
                     for mut s in listener.incoming().flatten() {
-                        let mut buf = [0u8; 8];
-                        if s.read(&mut buf).is_ok() {
-                            if buf.starts_with(b"show") {
+                        let mut buf = [0u8; 64];
+                        if let Ok(n) = s.read(&mut buf) {
+                            if let Some(id) = buf[..n].strip_prefix(b"extopts:") {
+                                let id = String::from_utf8_lossy(id).to_string();
+                                let _ = p.send_event(UserEvent::Show);
+                                let _ = p.send_event(UserEvent::Ipc {
+                                    tab: None,
+                                    msg: format!("m_options:{id}"),
+                                });
+                            } else if buf.starts_with(b"show") {
                                 let _ = p.send_event(UserEvent::Show);
                             } else if buf.starts_with(b"settings") {
                                 // rustpake manager → ⚙ Settings: show the in-app Settings screen.
@@ -1458,7 +1540,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             }
             Err(_) => {
                 if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
-                    let _ = s.write_all(if want_settings { b"settings" } else { b"show" });
+                    let msg = match &ext_opts_pending {
+                        Some(id) => format!("extopts:{id}").into_bytes(),
+                        None if want_settings => b"settings".to_vec(),
+                        None => b"show".to_vec(),
+                    };
+                    let _ = s.write_all(&msg);
                     return Ok(());
                 }
             }
@@ -1827,6 +1914,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut zoom = state.zoom;
     let mut pinned = cfg.always_on_top;
     let mut popups: Vec<(tao::window::Window, WebView)> = vec![];
+    // Linux: hidden background pages of the enabled extensions.
+    #[cfg(target_os = "linux")]
+    let mut bg_views: Vec<(String, WebView)> = {
+        let c = Ctx {
+            cfg: &cfg,
+            proxy: &proxy,
+            internal: &internal,
+        };
+        start_backgrounds(&mut web, &window, &c, vec![])
+    };
     // (window, extension id) of each open extension page window.
     let mut popup_ext: Vec<(tao::window::WindowId, String)> = vec![];
     let mut ext_menu_ids: Vec<MenuId> = vec![];
@@ -2047,6 +2144,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 settings_pending = locked; // after the PIN, if locked
                                 if !locked {
                                     todo.push(Action::Settings);
+                                }
+                            }
+                            if !locked {
+                                if let Some(id) = ext_opts_pending.take() {
+                                    todo.push(Action::ExtOptions(id));
                                 }
                             }
                             // Testing hook: show the floating toolbar without a mouse.
@@ -2292,6 +2394,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 });
                             }
                             render_manage(&manage, &exts, &manage_status);
+                        render_set_exts(&set_view, &exts, &manage_status);
                         }
                             "pin" => todo.push(Action::Pin),
                             "lock" => todo.push(if pin.is_some() { Action::Lock } else { Action::LockSettings }),
@@ -2364,6 +2467,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     .map(|(a, cur, def, label)| serde_json::json!({"id": a, "keys": cur, "def": def, "label": label}))
                                     .collect();
                                 let _ = set_view.evaluate_script(&format!("load({st})"));
+                                render_set_exts(&set_view, &exts, &manage_status);
                             }
                             "s_close" if tab.is_none() => {
                                 vis(&set_view, false);
@@ -2549,6 +2653,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     );
                     render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                     render_manage(&manage, &exts, &manage_status);
+                        render_set_exts(&set_view, &exts, &manage_status);
                 }
                 UserEvent::ExtLoaded(folder, res) => {
                     match res {
@@ -2593,6 +2698,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             "window.__rpToast && __rpToast({}, 4000)",
                             serde_json::to_string(&msg).unwrap_or_default()
                         ));
+                    }
+                }
+                UserEvent::ExtRequest => {
+                    #[cfg(target_os = "linux")]
+                    for (id, url) in crate::extlinux::take_requests() {
+                        if url.is_empty() {
+                            todo.push(Action::ExtOptions(id));
+                        } else if is_http(&url) {
+                            let _ = proxy.send_event(UserEvent::NewTab(url, None));
+                        } else if url.starts_with(&format!("rpext://{id}/")) {
+                            todo.push(Action::ExtOptions(id));
+                        }
                     }
                 }
                 UserEvent::Tick => {
@@ -2648,11 +2765,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }) {
                             manage_status = format!("✖ {e}");
                             render_manage(&manage, &exts, &manage_status);
+                        render_set_exts(&set_view, &exts, &manage_status);
                         }
                     }
                     Err(e) => {
                         manage_status = format!("✖ {e}");
                         render_manage(&manage, &exts, &manage_status);
+                        render_set_exts(&set_view, &exts, &manage_status);
                     }
                 },
                 UserEvent::ExtAdded(r, item) => {
@@ -2680,6 +2799,17 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     exts = fresh;
+                    #[cfg(target_os = "linux")]
+                    {
+                        crate::extlinux::set_exts(&ext_dir, &exts);
+                        reload_ext_tabs(&tabs);
+                        let c = Ctx {
+                            cfg: &cfg,
+                            proxy: &proxy,
+                            internal: &internal,
+                        };
+                        bg_views = start_backgrounds(&mut web, &window, &c, std::mem::take(&mut bg_views));
+                    }
                     let _ = proxy.send_event(UserEvent::ExtsChanged);
                 }
                 UserEvent::Menu(e) => {
@@ -2787,11 +2917,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 proxy: &proxy,
                                 internal: &internal,
                             };
-                            let b = base_builder(&mut web, &c)
-                                .with_url(&url)
-                                .with_bounds(rect(0.0, 0.0, pw, ph));
+                            let b = base_builder(&mut web, &c).with_bounds(rect(0.0, 0.0, pw, ph));
+                            // Linux: the chrome.* shim must be in place before the page loads.
+                            #[cfg(not(target_os = "linux"))]
+                            let b = b.with_url(&url);
                             match build_child(b, &pwin) {
                                 Ok(v) => {
+                                    #[cfg(target_os = "linux")]
+                                    {
+                                        use wry::WebViewExtUnix;
+                                        crate::extlinux::attach_page(&v.webview(), id, false);
+                                        let _ = v.load_url(&url);
+                                    }
                                     popup_ext.push((pwin.id(), id.clone()));
                                     popups.push((pwin, v));
                                 }
@@ -2823,8 +2960,20 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             let _ = p.send_event(UserEvent::ExtsChanged);
                         });
                         manage_status = format!("{} {}", if on { "Enabled" } else { "Disabled" }, e.name);
+                        #[cfg(target_os = "linux")]
+                        {
+                            crate::extlinux::set_exts(&ext_dir, &exts);
+                            reload_ext_tabs(&tabs);
+                            let c = Ctx {
+                                cfg: &cfg,
+                                proxy: &proxy,
+                                internal: &internal,
+                            };
+                            bg_views = start_backgrounds(&mut web, &window, &c, std::mem::take(&mut bg_views));
+                        }
                         render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                         render_manage(&manage, &exts, &manage_status);
+                        render_set_exts(&set_view, &exts, &manage_status);
                     }
                 }
                 Action::ExtRemove(id) => {
@@ -2842,8 +2991,20 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         popups.retain(|(w, _)| !gone.contains(&w.id()));
                         popup_ext.retain(|(_, x)| *x != e.id);
                         manage_status = format!("Removed {}", e.name);
+                        #[cfg(target_os = "linux")]
+                        {
+                            crate::extlinux::set_exts(&ext_dir, &exts);
+                            reload_ext_tabs(&tabs);
+                            let c = Ctx {
+                                cfg: &cfg,
+                                proxy: &proxy,
+                                internal: &internal,
+                            };
+                            bg_views = start_backgrounds(&mut web, &window, &c, std::mem::take(&mut bg_views));
+                        }
                         render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                         render_manage(&manage, &exts, &manage_status);
+                        render_set_exts(&set_view, &exts, &manage_status);
                     }
                 }
                 Action::ExtStore(id) => {
@@ -2998,6 +3159,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             }
         },
     );
+}
+
+/// The Extensions card of the in-app Settings screen.
+fn render_set_exts(set_view: &WebView, exts: &[ExtInfo], status: &str) {
+    let st = serde_json::json!({ "exts": exts, "status": status });
+    let _ = set_view.evaluate_script(&format!("window.exts&&exts({st})"));
 }
 
 fn render_manage(manage: &Option<(Window, WebView)>, exts: &[ExtInfo], status: &str) {

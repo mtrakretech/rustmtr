@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.7 — 2026-11-25
+- Each app's **Settings** has an **Extensions** section, like chrome://extensions: switch each extension
+  on/off for that app, open its page or options, open its store page, remove it, or add one by link
+- Dashboard → Extensions: an **Options** button per extension (opens it inside an app that uses it)
+- Linux: extensions work (partly): content scripts and CSS run in pages (in their own script world),
+  popup / options pages open, background scripts run in a hidden page, and chrome.storage / i18n /
+  runtime messages work. Network-blocking APIs (declarativeNetRequest, e.g. uBlock Origin Lite) don't
+
 ## v1.1.6 — 2026-11-25
 - Linux + NVIDIA: videos (YouTube, Twitch, …) play — the page process crashed in the NVIDIA GL driver
   through WebKit's GStreamer GL video sink, which left the page frozen; that sink is now off on NVIDIA

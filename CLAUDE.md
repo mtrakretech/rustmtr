@@ -64,7 +64,10 @@ Builds natively on Ubuntu (dual boot; checkout `~/Projects/rustmtr/rustmtr`). We
 - Extra accounts = separate leaked `WebContext` per account (`data/profile/accountN`, in `make_tab`).
 - Linux impls behind `#[cfg(not(windows))]`: autostart/shortcut `.desktop` files (`pack::desktop_entry`),
   `/proc` usage + kill (`gui.rs`), zenity/kdialog picker, wl-copy/xclip clipboard, `show_menu` (gtk).
-- `wv2.rs` (extensions) is Windows-only; editpe is a Windows-only dependency.
+- `wv2.rs` (extensions) is Windows-only; editpe is a Windows-only dependency. Linux extensions = `extlinux.rs`:
+  `rpext://<id>/…` scheme serves the files, `ext_shim.js` is the chrome.* stand-in (storage/i18n/messages via
+  the `rpx` script-message handler + polling), content scripts = WebKit user scripts (ISOLATED → world
+  `rpext-<id>`), background scripts run in a hidden page. Custom schemes can't do sync XHR.
 - Wayland: tao `inner_size` includes CSD (title bar + shadow) → `win_size` uses the GTK content allocation;
   a size-allocate hook sends `UserEvent::Relayout`. Two layers in a `gtk::Overlay` (tabs / bar+overlays).
 - Linux runs apps with `GDK_BACKEND=x11` (XWayland, set in main.rs) so pin / positions work; WebKitGTK can't

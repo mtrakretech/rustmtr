@@ -156,12 +156,30 @@ mod imp {
         done();
         Ok(())
     }
+    /// Linux: nothing to register — the app serves and injects extensions itself (extlinux.rs).
     pub fn add(
         _: &WebView,
-        _: &std::path::Path,
+        path: &std::path::Path,
         done: impl FnOnce(Result<RtExt, String>) + 'static,
     ) -> Result<(), String> {
-        done(Err("extensions are Windows-only".into()));
+        let folder = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let found = path.parent().and_then(|dir| {
+            crate::ext::list(dir, &[], None)
+                .into_iter()
+                .find(|e| e.folder == folder)
+        });
+        done(match found {
+            Some(e) => Ok(RtExt {
+                id: e.id,
+                name: e.name,
+                enabled: true,
+            }),
+            None => Err("no manifest.json in the extension folder".into()),
+        });
         Ok(())
     }
 }

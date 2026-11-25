@@ -439,7 +439,7 @@ function onExts(st) {
     <div class="body"><div class="t">${esc(e.name)}</div><div class="i">${esc(e.id)}</div>
       <div class="toggles">${st.apps.length ? st.apps.map((a, i) => `<span class="tg ${st.used[i].includes(e.id)?'on':''}" data-app="${i}" data-ext="${e.id}" title="Click to ${st.used[i].includes(e.id)?'turn off':'turn on'} in ${esc(a.name)}">
         ${a.icon?`<img src="${a.icon}">`:'🌐'} ${esc(a.name)}</span>`).join('') : '<span class="small">No apps yet</span>'}</div></div>
-    <div class="acts">${e.store?`<button data-store="${esc(e.store)}" title="Open in Chrome Web Store">↗ Store</button>`:''}<button class="danger" data-rm="${e.id}" title="Remove from library and all apps">🗑 Remove</button></div>
+    <div class="acts">${e.options?`<button data-opt="${e.id}" title="Open the extension's options page (inside an app that uses it)">⚙ Options</button>`:''}${e.store?`<button data-store="${esc(e.store)}" title="Open in Chrome Web Store">↗ Store</button>`:''}<button class="danger" data-rm="${e.id}" title="Remove from library and all apps">🗑 Remove</button></div>
   </div>`).join('') : '<div class="empty">Your library is empty. Paste a Chrome Web Store link above, or use a quick-add button.</div>';
 }
 $('extlib').addEventListener('click', e => {
@@ -448,6 +448,10 @@ $('extlib').addEventListener('click', e => {
     const u = extstate.used[t.dataset.app]; on ? u.push(t.dataset.ext) : u.splice(u.indexOf(t.dataset.ext), 1);
     send({cmd:'ext_toggle', path: a.exe, id: t.dataset.ext, on}); return; }
   const r = e.target.closest('[data-rm]'); if (r) { ask({ title: 'Remove this extension?', text: 'It is removed from the library and from every app that uses it.', ok: 'Remove', danger: true, icon: '🧩' }).then(y => { if (y) { toast('Removing…'); send({cmd:'ext_remove', root: root(), id: r.dataset.rm}); } }); return; }
+  const o = e.target.closest('[data-opt]');
+  if (o) { const i = extstate.used.findIndex(u => u.includes(o.dataset.opt));
+    if (i < 0) { toast('Turn it on for an app first — its options open inside that app'); return; }
+    toast('Opening options in ' + extstate.apps[i].name + '…'); send({cmd:'ext_options', path: extstate.apps[i].exe, id: o.dataset.opt}); return; }
   const s = e.target.closest('[data-store]'); if (s) { toast('Opening the Web Store in your browser…'); send({cmd:'open_url', url: s.dataset.store}); }
 });
 $('eadd').onclick = () => { const v = $('elink').value.trim(); if (!v) { $('elink').focus(); return toast('✖ Paste a Web Store link or id first'); } toast('⏳ Downloading…'); send({cmd:'ext_add', root: root(), link: v}); $('elink').value = ''; };
