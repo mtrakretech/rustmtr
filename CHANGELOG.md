@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.1.9 — 2026-11-25
+- Same as v1.1.8, whose Windows build failed (a Linux-only setting broke it)
+
 ## v1.1.8 — 2026-11-25
 - Toolbar: a 🧩 Extensions button (like Chrome) lists every extension — show/hide each on the toolbar,
   open, options, on/off, remove; plus Chrome Web Store… and Manage extensions…

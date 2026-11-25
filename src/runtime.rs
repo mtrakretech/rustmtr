@@ -1449,11 +1449,11 @@ fn win_size(w: &Window) -> (f64, f64) {
     (s.width, s.height)
 }
 
+/// Extension ids not shown on the toolbar (`hidden_extensions`).
+static HIDDEN_EXTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 /// Linux: GTK settles the content size after tao's Resized event, so a size-allocate hook asks
 /// the event loop to lay the views out again (see build_child_layer).
 #[cfg(target_os = "linux")]
-/// Extension ids not shown on the toolbar (`hidden_extensions`).
-static HIDDEN_EXTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static RELAYOUT: std::sync::Mutex<Option<EventLoopProxy<UserEvent>>> = std::sync::Mutex::new(None);
 
 /// Linux extension shim: wake the event loop for `extlinux::take_requests`.
