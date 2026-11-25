@@ -170,10 +170,15 @@
     setUninstallURL: (u, f) => done(Promise.resolve(), f),
   };
   const started = Date.now();
-  const tab = () => ({ id: 1, index: 0, windowId: 1, active: true, highlighted: true, pinned: false, incognito: false, url: location.href, title: document.title, status: 'complete' });
+  // Extension pages (popup / options / background) see the app's active tab, like Chrome;
+  // content scripts see their own page.
+  const own = location.protocol !== 'rpext:';
+  let active = { url: own ? location.href : '', title: own ? document.title : '', icon: '' };
+  const tab = () => ({ id: 1, index: 0, windowId: 1, active: true, highlighted: true, pinned: false, incognito: false, url: own ? location.href : active.url, title: own ? document.title : active.title, favIconUrl: active.icon || undefined, status: 'complete' });
+  const fresh = () => (own ? Promise.resolve(tab()) : call('tab').then((t) => { if (t) active = t; return tab(); }));
   const tabs = {
-    query: (q, f) => done(Promise.resolve([tab()]), f),
-    get: (id, f) => done(Promise.resolve(tab()), f),
+    query: (q, f) => done(fresh().then((t) => [t]), f),
+    get: (id, f) => done(fresh(), f),
     getCurrent: (f) => done(Promise.resolve(undefined), f),
     sendMessage: (id, msg, o, f) => send(msg, typeof o === 'function' ? o : f),
     create: (o, f) => {
@@ -251,6 +256,35 @@
   tick();
   setInterval(() => { if (Date.now() < fast || E.bg) tick(); }, 120);
   setInterval(tick, 700);
+  // Chrome sizes a toolbar popup to its content (max 800 x 600).
+  const popup = ((E.manifest.action || E.manifest.browser_action || {}).default_popup || '').replace(/^\//, '');
+  if (!own && !E.bg && popup && location.pathname.replace(/^\//, '') === popup.split(/[?#]/)[0]) {
+    let last = '';
+    const fit = () => {
+      const de = document.documentElement;
+      if (!document.body) return;
+      const old = de.style.width;
+      de.style.width = 'max-content';
+      const w = Math.ceil(Math.max(document.body.getBoundingClientRect().width, de.getBoundingClientRect().width));
+      de.style.width = old;
+      // Height of the content itself (html/body are at least as tall as the window).
+      let h = 0;
+      for (const el of document.body.querySelectorAll('*')) {
+        const cs = getComputedStyle(el);
+        if (cs.position === 'fixed' || cs.display === 'none') continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0) h = Math.max(h, r.bottom + scrollY);
+      }
+      h = Math.ceil(h + (parseFloat(getComputedStyle(document.body).marginBottom) || 0)) || de.scrollHeight;
+      const k = Math.min(Math.max(w, 25), 800) + 'x' + Math.min(Math.max(h, 25), 600);
+      if (k !== last) { last = k; call('size', { size: k }); }
+    };
+    addEventListener('load', () => { fit(); setTimeout(fit, 300); });
+    if (typeof ResizeObserver !== 'undefined') {
+      let t = 0;
+      document.addEventListener('DOMContentLoaded', () => new ResizeObserver(() => { clearTimeout(t); t = setTimeout(fit, 100); }).observe(document.body));
+    }
+  }
   if (E.bg) {
     // Service-worker style globals for the background page.
     // The background page already loaded the files importScripts() names (extlinux.rs).

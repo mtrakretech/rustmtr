@@ -28,6 +28,8 @@ struct State {
     /// Change / message log for the shim's poll: (seq, ext id, event).
     events: Vec<(u64, String, serde_json::Value)>,
     seq: u64,
+    /// The app's active tab {url, title, icon} for extension pages.
+    active: serde_json::Value,
     session: HashMap<String, serde_json::Map<String, serde_json::Value>>,
     /// Pending "open the options page" / "open url" requests for the app loop.
     requests: Vec<(String, String)>,
@@ -53,6 +55,11 @@ pub fn set_exts(ext_dir: &Path, exts: &[ExtInfo]) {
             .map(|e| (e.id.clone(), (ext_dir.join(&e.folder), e.enabled)))
             .collect()
     });
+}
+
+/// The app's active tab (popups ask for it with tabs.query).
+pub fn set_active(url: &str, title: &str, icon: &str) {
+    with(|s| s.active = serde_json::json!({ "url": url, "title": title, "icon": icon }));
 }
 
 /// Requests from extension pages (`options` / `open`) for the app's event loop.
@@ -404,6 +411,13 @@ fn handle(req: &serde_json::Value, url: &str) -> serde_json::Value {
                 crate::runtime::ext_request();
                 Value::Null
             }
+            "tab" => s.active.clone(),
+            "size" => {
+                let v = req["size"].as_str().unwrap_or("").to_string();
+                s.requests.push((id.to_string(), format!("size:{v}")));
+                crate::runtime::ext_request();
+                Value::Null
+            }
             "open" => {
                 let u = req["url"].as_str().unwrap_or("").to_string();
                 if !u.is_empty() {
@@ -418,15 +432,48 @@ fn handle(req: &serde_json::Value, url: &str) -> serde_json::Value {
 }
 
 /// Answer `rpx` messages from this view (in `world`, None = the page's own world).
+/// What extlinux added to one view's UserContentManager (so it can be swapped without
+/// touching wry's own scripts).
+#[derive(Default)]
+struct Added {
+    scripts: Vec<UserScript>,
+    sheets: Vec<UserStyleSheet>,
+    worlds: Vec<Option<String>>,
+    listening: bool,
+}
+
+thread_local! {
+    static ADDED: std::cell::RefCell<HashMap<usize, Added>> = Default::default();
+}
+
+fn ucm_key(ucm: &webkit2gtk::UserContentManager) -> usize {
+    glib::translate::ToGlibPtr::<*mut webkit2gtk::ffi::WebKitUserContentManager>::to_glib_none(ucm)
+        .0 as usize
+}
+
+/// Answer `rpx` messages from this view (in `world`, None = the page's own world).
+/// Content-script replies go to world `rpext-<id>`, extension pages' to the page world.
 fn listen(view: &webkit2gtk::WebView, worlds: Vec<Option<String>>) {
     let Some(ucm) = view.user_content_manager() else {
         return;
     };
-    for w in &worlds {
-        match w {
-            Some(w) => ucm.register_script_message_handler_in_world("rpx", w),
-            None => ucm.register_script_message_handler("rpx"),
-        };
+    let page = worlds.contains(&None);
+    let first = ADDED.with(|a| {
+        let mut a = a.borrow_mut();
+        let e = a.entry(ucm_key(&ucm)).or_default();
+        for w in &worlds {
+            if !e.worlds.contains(w) {
+                match w {
+                    Some(w) => ucm.register_script_message_handler_in_world("rpx", w),
+                    None => ucm.register_script_message_handler("rpx"),
+                };
+                e.worlds.push(w.clone());
+            }
+        }
+        !std::mem::replace(&mut e.listening, true)
+    });
+    if !first {
+        return;
     }
     let weak = glib::object::ObjectExt::downgrade(view);
     ucm.connect_script_message_received(Some("rpx"), move |_, msg| {
@@ -445,10 +492,11 @@ fn listen(view: &webkit2gtk::WebView, worlds: Vec<Option<String>>) {
         let url = view.uri().map(|u| u.to_string()).unwrap_or_default();
         let reply = handle(&req, &url);
         let i = req["i"].as_u64().unwrap_or(0);
-        let world = req["ext"]
-            .as_str()
-            .map(|e| format!("rpext-{e}"))
-            .filter(|w| worlds.iter().any(|x| x.as_deref() == Some(w.as_str())));
+        let world = if page {
+            None
+        } else {
+            req["ext"].as_str().map(|e| format!("rpext-{e}"))
+        };
         view.evaluate_javascript(
             &format!("window.__rpx&&__rpx.r({i},{reply})"),
             world.as_deref(),
@@ -488,6 +536,25 @@ pub fn attach_tab(view: &webkit2gtk::WebView) -> bool {
     }
     let Some(ucm) = view.user_content_manager() else {
         return false;
+    };
+    // Drop what we added before (enable / disable / remove re-attaches).
+    ADDED.with(|a| {
+        if let Some(e) = a.borrow_mut().get_mut(&ucm_key(&ucm)) {
+            for sc in e.scripts.drain(..) {
+                ucm.remove_script(&sc);
+            }
+            for sh in e.sheets.drain(..) {
+                ucm.remove_style_sheet(&sh);
+            }
+        }
+    });
+    let record = |sc: Option<UserScript>, sh: Option<UserStyleSheet>| {
+        ADDED.with(|a| {
+            let mut a = a.borrow_mut();
+            let e = a.entry(ucm_key(&ucm)).or_default();
+            e.scripts.extend(sc);
+            e.sheets.extend(sh);
+        })
     };
     let mut worlds = vec![];
     let mut any = false;
@@ -530,6 +597,7 @@ pub fn attach_tab(view: &webkit2gtk::WebView) -> bool {
                     let sheet =
                         UserStyleSheet::new(&t, frames, UserStyleLevel::Author, &allow_r, &block_r);
                     ucm.add_style_sheet(&sheet);
+                    record(None, Some(sheet));
                     any = true;
                 }
             }
@@ -551,6 +619,7 @@ pub fn attach_tab(view: &webkit2gtk::WebView) -> bool {
                 UserScript::for_world(&src, frames, time, &world, &allow_r, &block_r)
             };
             ucm.add_script(&script);
+            record(Some(script), None);
             any = true;
         }
         if uses_world {

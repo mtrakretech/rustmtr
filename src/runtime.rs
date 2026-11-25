@@ -262,6 +262,12 @@ enum Action {
     Pin,
     Reload,
     ExtPopup(String),
+    /// Show / hide an extension's toolbar button.
+    ExtPin(String),
+    /// The 🧩 toolbar menu with every extension.
+    ExtsMenu,
+    /// Open the Chrome Web Store in a tab.
+    WebStore,
     ExtOptions(String),
     ExtToggle(String),
     ExtRemove(String),
@@ -651,6 +657,7 @@ const TAB_CMDS: &[&str] = &[
     "quitapp",
     "minimize",
     "copyurl",
+    "store_add",
 ];
 
 const PAGE_JS: &str = r#"
@@ -768,6 +775,42 @@ const PAGE_JS: &str = r#"
   window.addEventListener('mousedown', (e) => { if (menu && e.composedPath().includes(menu)) return; close(); }, true);
   window.addEventListener('blur', close);
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); }, true);
+})();
+// Chrome Web Store inside the app: an "Add to this app" button on every extension's page.
+(() => {
+  if (location.hostname !== 'chromewebstore.google.com' || window.top !== window) return;
+  const send = (m) => window.ipc && window.ipc.postMessage(m);
+  let btn = null;
+  const idOf = () => (location.pathname.match(/\/detail\/(?:[^/]+\/)?([a-p]{32})/) || [])[1];
+  const sync = () => {
+    const id = idOf();
+    if (!document.body) return;
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.textContent = '＋ Add to this app';
+      btn.style.cssText = 'position:fixed;z-index:2147483647;right:24px;bottom:24px;padding:12px 20px;border:0;border-radius:24px;background:#1a73e8;color:#fff;font:600 15px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer';
+      btn.onclick = () => { const i = idOf(); if (i) { send('store_add:' + i); btn.textContent = 'Installing…'; btn.disabled = true; } };
+      document.body.appendChild(btn);
+    }
+    if (btn.dataset.id !== (id || '')) { btn.dataset.id = id || ''; btn.textContent = '＋ Add to this app'; btn.disabled = false; }
+    btn.style.display = id ? '' : 'none';
+    // Google's own (greyed-out) "Add to Chrome" button installs into this app too.
+    if (id) for (const b of document.querySelectorAll('button')) {
+      if (b === btn || b.dataset.rp) continue;
+      const t = (b.textContent || '').trim();
+      if (!/^(Add to Chrome|Remove from Chrome)$/.test(t)) continue;
+      b.dataset.rp = '1';
+      b.disabled = false;
+      b.removeAttribute('disabled');
+      b.removeAttribute('aria-disabled');
+      b.style.cssText += ';opacity:1;cursor:pointer;background:#1a73e8;color:#fff;border-radius:20px;pointer-events:auto';
+      const span = [...b.querySelectorAll('span')].find((x) => /Chrome/.test(x.textContent || '') && !x.children.length);
+      (span || b).textContent = 'Add to this app';
+      b.addEventListener('click', (e) => { e.preventDefault(); e.stopImmediatePropagation(); btn.click(); }, true);
+    }
+  };
+  setInterval(sync, 700);
+  document.addEventListener('DOMContentLoaded', sync);
 })();
 "#;
 
@@ -920,8 +963,9 @@ function render(s) {
     const t = s.tabs.find(t => t.active) || {};
     $('tabs').innerHTML = `<div class="title">${esc(t.title)}</div>`;
   }
-  $('exts').innerHTML = s.exts.map(e => `<div class="b ${e.enabled?'':'off'}" data-ext="${e.id}" title="${esc(e.name)}${e.enabled?'':' (disabled)'} — right-click for options">
-      ${e.icon?`<img src="${e.icon}">`:'🧩'}</div>`).join('');
+  $('exts').innerHTML = s.exts.filter(e => !(s.hidden || []).includes(e.id)).map(e => `<div class="b ${e.enabled?'':'off'}" data-ext="${e.id}" title="${esc(e.name)}${e.enabled?'':' (disabled)'} — right-click for options">
+      ${e.icon?`<img src="${e.icon}">`:'🧩'}</div>`).join('') +
+    `<div class="b" id="extsmenu" title="Extensions — show/hide on the toolbar, options, Web Store"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3a2 2 0 0 1 4 0v2h4a1 1 0 0 1 1 1v4h-2a2 2 0 0 0 0 4h2v4a1 1 0 0 1-1 1h-4v-2a2 2 0 0 0-4 0v2H6a1 1 0 0 1-1-1v-4h2a2 2 0 0 0 0-4H5V6a1 1 0 0 1 1-1h4z"/></svg></div>`;
   $('pin').className = 'b' + (s.pinned ? ' on' : '');
   $('pin').title = (s.pinned ? 'Unpin' : 'Pin on top') + ' (Ctrl+Shift+P)';
 }
@@ -935,6 +979,7 @@ document.addEventListener('mousedown', e => {
     return;
   }
   const x = e.target.closest('[data-ext]'); if (x) { if (e.button === 0) send('ext:' + x.dataset.ext); return; }
+  if (e.target.closest('#extsmenu')) { if (e.button === 0) send('extsmenu'); return; }
   if (e.target.closest('#ab')) return;
   if (e.target.closest('#addr')) { e.preventDefault(); edit('url'); return; }
   if (e.target.closest('#add')) { if (e.button === 0) send('newtab:'); return; }
@@ -1354,14 +1399,10 @@ fn start_backgrounds(
 /// them after an extension was enabled / disabled / removed.
 #[cfg(target_os = "linux")]
 fn reload_ext_tabs(tabs: &[Tab]) {
-    use webkit2gtk::{UserContentManagerExt, WebViewExt};
+    use webkit2gtk::WebViewExt;
     use wry::WebViewExtUnix;
     for t in tabs {
         let wv = t.view.webview();
-        if let Some(ucm) = wv.user_content_manager() {
-            ucm.remove_all_scripts();
-            ucm.remove_all_style_sheets();
-        }
         crate::extlinux::attach_tab(&wv);
         wv.reload();
     }
@@ -1411,6 +1452,8 @@ fn win_size(w: &Window) -> (f64, f64) {
 /// Linux: GTK settles the content size after tao's Resized event, so a size-allocate hook asks
 /// the event loop to lay the views out again (see build_child_layer).
 #[cfg(target_os = "linux")]
+/// Extension ids not shown on the toolbar (`hidden_extensions`).
+static HIDDEN_EXTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static RELAYOUT: std::sync::Mutex<Option<EventLoopProxy<UserEvent>>> = std::sync::Mutex::new(None);
 
 /// Linux extension shim: wake the event loop for `extlinux::take_requests`.
@@ -1648,6 +1691,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     internal.extend(AUTH_HOSTS.iter().map(|s| s.to_string()));
+    internal.push("chromewebstore.google.com".into());
     let internal: Internal = std::sync::Arc::new(std::sync::RwLock::new(internal));
 
     let session: Session = std::fs::read(&session_file)
@@ -1928,6 +1972,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let mut popup_ext: Vec<(tao::window::WindowId, String)> = vec![];
     let mut ext_menu_ids: Vec<MenuId> = vec![];
     let mut disabled = cfg.disabled_extensions.clone();
+    HIDDEN_EXTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone_from(&cfg.hidden_extensions);
     let mut ext_entries = cfg.extensions.clone();
     let mut rt_synced = false;
     let mut new_tab_url = cfg
@@ -2297,6 +2345,19 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
                                 save_session(&session_file, &cfg, &tabs, active);
                             }
+                            "store_add" => {
+                                // Only from a tab that really is on the Chrome Web Store.
+                                let on_store = tab
+                                    .and_then(|id| tabs.iter().find(|t| t.id == id))
+                                    .is_some_and(|t| host_of(&t.url).as_deref() == Some("chromewebstore.google.com"));
+                                if on_store && arg.len() == 32 && arg.bytes().all(|b| (b'a'..=b'p').contains(&b)) {
+                                    let _ = proxy.send_event(UserEvent::Notice("Installing the extension…".into()));
+                                    let _ = proxy.send_event(UserEvent::Ipc {
+                                        tab: None,
+                                        msg: format!("m_add:https://chromewebstore.google.com/detail/{arg}"),
+                                    });
+                                }
+                            }
                             "newtab" => {
                                 let url = if arg.is_empty() {
                                     new_tab_url.clone()
@@ -2373,6 +2434,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }
                             "ext" => todo.push(Action::ExtPopup(arg.to_string())),
                         "extmenu" => todo.push(Action::ExtMenu(arg.to_string())),
+                        "extsmenu" => todo.push(Action::ExtsMenu),
+                        "webstore" if tab.is_none() => {
+                            vis(&set_view, false);
+                            todo.push(Action::WebStore);
+                        }
+                        "m_pin" => todo.push(Action::ExtPin(arg.to_string())),
                         // ---- Manage extensions window ----
                         "m_ready" => render_manage(&manage, &exts, &manage_status),
                         "m_toggle" => todo.push(Action::ExtToggle(arg.to_string())),
@@ -2703,7 +2770,18 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 UserEvent::ExtRequest => {
                     #[cfg(target_os = "linux")]
                     for (id, url) in crate::extlinux::take_requests() {
-                        if url.is_empty() {
+                        if let Some(sz) = url.strip_prefix("size:") {
+                            // Popup asked to fit its content (like Chrome).
+                            let mut it = sz.split('x').filter_map(|v| v.parse::<f64>().ok());
+                            if let (Some(w), Some(h)) = (it.next(), it.next()) {
+                                for (wid, _) in popup_ext.iter().filter(|(_, x)| *x == id) {
+                                    if let Some((pw, v)) = popups.iter().find(|(w, _)| w.id() == *wid) {
+                                        pw.set_inner_size(LogicalSize::new(w, h));
+                                        let _ = v.set_bounds(rect(0.0, 0.0, w, h));
+                                    }
+                                }
+                            }
+                        } else if url.is_empty() {
                             todo.push(Action::ExtOptions(id));
                         } else if is_http(&url) {
                             let _ = proxy.send_event(UserEvent::NewTab(url, None));
@@ -2784,6 +2862,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 let _ = patch_settings(serde_json::json!({ "extensions": ext_entries }));
                             }
                             manage_status = format!("✔ Added {}", rt.name);
+                            let _ = proxy.send_event(UserEvent::Notice(manage_status.clone()));
                         }
                         Err(e) => manage_status = format!("✖ WebView2 could not load it: {e}"),
                     }
@@ -3028,6 +3107,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         let open = MenuItem::new("Open", e.enabled && (e.popup.is_some() || e.options.is_some()), None);
                         let opts = MenuItem::new("Options", e.enabled && e.options.is_some(), None);
                         let toggle = CheckMenuItem::new("Enabled", true, e.enabled, None);
+                        let shown = !HIDDEN_EXTS.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+                        let pin_it = CheckMenuItem::new("Show on toolbar", true, shown, None);
                         let remove = MenuItem::new("Remove extension", true, None);
                         let store = MenuItem::new("Open in Chrome Web Store", e.store.is_some(), None);
                         let folder = MenuItem::new("Show extension folder", true, None);
@@ -3036,6 +3117,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             (open.id(), Action::ExtPopup(id.clone())),
                             (opts.id(), Action::ExtOptions(id.clone())),
                             (toggle.id(), Action::ExtToggle(id.clone())),
+                            (pin_it.id(), Action::ExtPin(id.clone())),
                             (remove.id(), Action::ExtRemove(id.clone())),
                             (store.id(), Action::ExtStore(id.clone())),
                             (folder.id(), Action::ExtFolder(id.clone())),
@@ -3050,10 +3132,74 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             PredefinedMenuItem::separator(),
                         );
                         let _ = m.append_items(&[
-                            &title, &x1, &open, &opts, &toggle, &x2, &store, &folder, &remove, &x3, &manage_it,
+                            &title, &x1, &open, &opts, &toggle, &pin_it, &x2, &store, &folder, &remove, &x3, &manage_it,
                         ]);
                         show_menu(&m, &window, None);
                     }
+                }
+                Action::ExtPin(id) => {
+                    let hidden = {
+                        let mut h = HIDDEN_EXTS.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(i) = h.iter().position(|x| *x == id) {
+                            h.remove(i);
+                        } else {
+                            h.push(id.clone());
+                        }
+                        h.clone()
+                    };
+                    let _ = patch_settings(serde_json::json!({ "hidden_extensions": hidden }));
+                    render(&bar, &window, &cfg, &tabs, active, pinned, &exts);
+                    render_set_exts(&set_view, &exts, &manage_status);
+                }
+                Action::WebStore => {
+                    let _ = proxy.send_event(UserEvent::NewTab("https://chromewebstore.google.com/".into(), None));
+                }
+                Action::ExtsMenu => {
+                    for old in ext_menu_ids.drain(..) {
+                        actions.remove(&old);
+                    }
+                    let m = Menu::new();
+                    let hidden = HIDDEN_EXTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let mut items: Vec<Box<dyn tray_icon::menu::IsMenuItem>> = vec![];
+                    if exts.is_empty() {
+                        items.push(Box::new(MenuItem::new("No extensions yet", false, None)));
+                    }
+                    for e in &exts {
+                        let sub = Submenu::new(
+                            format!("{}{}", e.name, if e.enabled { "" } else { "  (off)" }),
+                            true,
+                        );
+                        let open = MenuItem::new("Open", e.enabled && (e.popup.is_some() || e.options.is_some()), None);
+                        let opts = MenuItem::new("Options", e.enabled && e.options.is_some(), None);
+                        let pin_it = CheckMenuItem::new("Show on toolbar", true, !hidden.contains(&e.id), None);
+                        let toggle = CheckMenuItem::new("Enabled", true, e.enabled, None);
+                        let remove = MenuItem::new("Remove", true, None);
+                        for (it, a) in [
+                            (open.id(), Action::ExtPopup(e.id.clone())),
+                            (opts.id(), Action::ExtOptions(e.id.clone())),
+                            (pin_it.id(), Action::ExtPin(e.id.clone())),
+                            (toggle.id(), Action::ExtToggle(e.id.clone())),
+                            (remove.id(), Action::ExtRemove(e.id.clone())),
+                        ] {
+                            ext_menu_ids.push(it.clone());
+                            actions.insert(it.clone(), a);
+                        }
+                        let sep = PredefinedMenuItem::separator();
+                        let _ = sub.append_items(&[&open, &opts, &pin_it, &toggle, &sep, &remove]);
+                        items.push(Box::new(sub));
+                    }
+                    items.push(Box::new(PredefinedMenuItem::separator()));
+                    let store = MenuItem::new("Chrome Web Store…", true, None);
+                    let manage_it = MenuItem::new("Manage extensions…", true, None);
+                    ext_menu_ids.push(store.id().clone());
+                    actions.insert(store.id().clone(), Action::WebStore);
+                    ext_menu_ids.push(manage_it.id().clone());
+                    actions.insert(manage_it.id().clone(), Action::Manage);
+                    items.push(Box::new(store));
+                    items.push(Box::new(manage_it));
+                    let refs: Vec<&dyn tray_icon::menu::IsMenuItem> = items.iter().map(|b| b.as_ref()).collect();
+                    let _ = m.append_items(&refs);
+                    show_menu(&m, &window, None);
                 }
                 Action::Manage => {
                     if let Some((w, _)) = &manage {
@@ -3390,6 +3536,10 @@ fn render(
             place(&b, pill_rect(win_size(window).0));
         }
     }
+    #[cfg(target_os = "linux")]
+    if let Some(t) = tabs.get(active) {
+        crate::extlinux::set_active(&t.url, &t.title, &t.icon);
+    }
     if let Some(b) = bar {
         let st = serde_json::json!({
             "tabs_enabled": cfg.tabs,
@@ -3399,6 +3549,7 @@ fn render(
                 "id": t.id, "title": t.title, "icon": t.icon, "url": t.url, "active": i == active, "account": t.account
             })).collect::<Vec<_>>(),
             "exts": exts,
+            "hidden": *HIDDEN_EXTS.lock().unwrap_or_else(|e| e.into_inner()),
         });
         let js = format!("render({st})");
         // Re-rendering the bar replaces its DOM (eats clicks) — only do it when something changed.

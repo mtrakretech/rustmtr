@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.8 — 2026-11-25
+- Toolbar: a 🧩 Extensions button (like Chrome) lists every extension — show/hide each on the toolbar,
+  open, options, on/off, remove; plus Chrome Web Store… and Manage extensions…
+- Chrome Web Store opens inside the app (🧩 menu, or Settings → Extensions → Web Store); its
+  "Add to Chrome" button — and a floating "Add to this app" button — installs into the app
+- Linux: extension popups size to their content like Chrome and see the app's real page
+  (uBlock Origin Lite showed "not a website"); popups get replies from the extension's background
+- Linux: switching an extension on/off no longer removed the app's own page scripts (shortcuts, titles)
+
 ## v1.1.7 — 2026-11-25
 - Each app's **Settings** has an **Extensions** section, like chrome://extensions: switch each extension
   on/off for that app, open its page or options, open its store page, remove it, or add one by link

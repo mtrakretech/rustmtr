@@ -38,6 +38,8 @@ pub struct AppConfig {
     pub extensions: Vec<String>,
     /// Extension ids that are installed but switched off (tray / ⋮ menu toggles this).
     pub disabled_extensions: Vec<String>,
+    /// Extension ids kept off the toolbar (still in the 🧩 menu).
+    pub hidden_extensions: Vec<String>,
     /// Keep the browser profile, logins and extensions in `data\` next to the exe (default).
     /// Copying the app folder to another PC then carries everything.
     pub portable: bool,
@@ -103,6 +105,7 @@ impl Default for AppConfig {
             disable_context_menu: false,
             extensions: vec![],
             disabled_extensions: vec![],
+            hidden_extensions: vec![],
             portable: true,
             shared_extensions: true,
             built_with: String::new(),

@@ -84,7 +84,7 @@ kbd{font:600 11.5px "Segoe UI",sans-serif;padding:2px 7px;border-radius:6px;back
     <label class="l">User agent (empty = default)</label><input type="text" id="user_agent" placeholder="e.g. a phone user agent for the mobile layout">
   </div>
   <div class="card full"><h2>🧩 Extensions <span class="st" id="xst"></span></h2><p class="d">Extensions assigned to this app. Turn them on or off, open their page or options, or remove them — like chrome://extensions.</p>
-    <div class="xadd"><input type="text" id="xurl" placeholder="Chrome Web Store link or extension id"><button id="xadd">Add</button></div>
+    <div class="xadd"><input type="text" id="xurl" placeholder="Chrome Web Store link or extension id"><button id="xadd">Add</button><button id="xstore" title="Open the Chrome Web Store in a tab — every extension page gets an “Add to this app” button">🛍 Web Store</button></div>
     <div id="xlist"></div><div class="msg" id="xmsg" style="margin-top:6px"></div></div>
   <div class="card full"><h2>⌨️ Keyboard shortcuts</h2><p class="d">Click a shortcut, then press the new keys. Several keys per action are separated by “ / ”. Ctrl+F (find) is built in.
     <button id="kreset" style="float:right;margin-top:-26px">Reset all</button></p>
@@ -161,6 +161,7 @@ $('xlist').addEventListener('click', e => {
   send(b.dataset.a + ':' + b.dataset.id);
 });
 $('xlist').addEventListener('change', e => { const t = e.target.dataset.t; if (t) send('m_toggle:' + t); });
+$('xstore').onclick = () => send('webstore');
 $('xadd').onclick = () => { const v = $('xurl').value.trim(); if (v) { send('m_add:' + v); $('xurl').value = ''; } };
 $('xurl').addEventListener('keydown', e => { if (e.key === 'Enter') $('xadd').click(); });
 function msg(t, c) { $('msg').textContent = t; $('msg').className = 'msg ' + (c || ''); }
