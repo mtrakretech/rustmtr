@@ -1268,6 +1268,22 @@ fn make_tab(
             URIRequestExt, WebViewExt,
         };
         use wry::WebViewExtUnix;
+        // A crashed web process leaves the last frame on screen (looks frozen): log it and
+        // reload the page (at most a few times in a row).
+        {
+            let tries = std::rc::Rc::new(std::cell::Cell::new(0u32));
+            view.webview()
+                .connect_web_process_terminated(move |wv, reason| {
+                    applog(&format!(
+                        "web process terminated: {reason:?} ({})",
+                        wv.uri().unwrap_or_default()
+                    ));
+                    if tries.get() < 3 {
+                        tries.set(tries.get() + 1);
+                        wv.reload();
+                    }
+                });
+        }
         view.webview().connect_decide_policy(move |_, d, t| {
             if !ext_links || t != PolicyDecisionType::NavigationAction {
                 return false;

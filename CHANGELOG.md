@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.6 — 2026-11-25
+- Linux + NVIDIA: videos (YouTube, Twitch, …) play — the page process crashed in the NVIDIA GL driver
+  through WebKit's GStreamer GL video sink, which left the page frozen; that sink is now off on NVIDIA
+- A page whose web process crashes is reloaded automatically (and logged to data/app.log) instead of
+  staying frozen
+- Linux: sign-in redirects, ads and other iframes no longer open in the browser — only real link clicks
+  to other sites do; youtu.be, t.me, x.com/t.co … count as the same site
 ## v1.1.5 — 2026-11-25
 - Linux: downloads are saved again (to Downloads, with a "Downloaded …" message) — WebKitGTK needs a
   file:// destination

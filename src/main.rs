@@ -24,11 +24,15 @@ fn main() {
     {
         std::env::set_var("GDK_BACKEND", "x11");
     }
-    // Linux + NVIDIA driver: keep WebKitGTK off the NVDEC GStreamer decoders
-    // (gstreamer1.0-plugins-bad) → software decoders. (WEBKIT_DISABLE_DMABUF_RENDERER is NOT
-    // used: with it the app segfaults as soon as a YouTube video starts.)
+    // Linux + NVIDIA driver: the web process crashes (SIGFPE in libnvidia-eglcore, from
+    // gst_gl_framebuffer_attach) as soon as a video plays through WebKit's GStreamer GL sink —
+    // the page then looks frozen. Use the non-GL video sink, and keep GStreamer off the NVDEC
+    // decoders. (WEBKIT_DISABLE_DMABUF_RENDERER is NOT used: it segfaults the app.)
     #[cfg(target_os = "linux")]
     if std::path::Path::new("/proc/driver/nvidia").exists() {
+        if std::env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none() {
+            std::env::set_var("WEBKIT_GST_DISABLE_GL_SINK", "1");
+        }
         let nv = [
             "nvh264dec",
             "nvh265dec",
