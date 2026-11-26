@@ -365,6 +365,13 @@ fn js_call(f: &str, v: impl Serialize) -> String {
     )
 }
 
+/// Wait for a launched app in the background so it doesn't stay a zombie process after it exits.
+fn reap(mut child: std::process::Child) {
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+}
+
 fn ext_state(root: &Path) -> serde_json::Value {
     let lib = ext::list(&root.join("_extensions"), &[], None);
     let apps: Vec<_> = list_apps(root)
@@ -573,7 +580,7 @@ fn spawn(cmd: &str, args: &[&str]) {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000);
     }
-    let _ = c.spawn();
+    let _ = c.spawn().map(reap);
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -708,7 +715,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .stdin(std::process::Stdio::null())
                             .stdout(std::process::Stdio::null())
                             .stderr(std::process::Stdio::null());
-                        match c.spawn() {
+                        match c.spawn().map(reap) {
                             Ok(_) => bg(p, Box::new(|| {
                                 std::thread::sleep(std::time::Duration::from_millis(1500));
                                 "refreshApps()".into()
@@ -815,7 +822,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(d) = Path::new(&path).parent() {
                                 c.current_dir(d);
                             }
-                            if let Err(e) = c.spawn() {
+                            if let Err(e) = c.spawn().map(reap) {
                                 let _ = webview.evaluate_script(&js_call("toast", format!("✖ Could not open settings: {e}")));
                             } else {
                                 bg(p, Box::new(|| {
@@ -847,7 +854,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(d) = Path::new(&path).parent() {
                                 c.current_dir(d);
                             }
-                            if let Err(e) = c.spawn() {
+                            if let Err(e) = c.spawn().map(reap) {
                                 let _ = webview.evaluate_script(&js_call("toast", format!("✖ Could not open the app: {e}")));
                             }
                         }

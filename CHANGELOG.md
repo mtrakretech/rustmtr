@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.1.13 — 2026-11-26
+- Dashboard: apps it launched no longer stay behind as zombie processes after they exit
+
 ## v1.1.12 — 2026-11-26
 - Settings could save an empty value (`"sleep_tabs_after": null`) into the app's JSON, and one bad
   value made the whole settings file fail to load; Settings no longer writes it and apps now ignore such values
