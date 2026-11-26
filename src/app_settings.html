@@ -133,6 +133,7 @@ document.addEventListener('keydown', e => {
 $('kreset').onclick = () => { KEYS.forEach(k => k.keys = k.def); drawKeys(); };
 function pick(sel, v) { const o = [...sel.options].find(o => Math.abs(parseFloat(o.value) - parseFloat(v)) < 1e-6 || o.value === String(v)); if (o) sel.value = o.value; else { const n = new Option(String(v), String(v)); sel.add(n); sel.value = n.value; } }
 function load(s) {
+  if (s.sleep_tabs_after === undefined || s.sleep_tabs_after === null) s.sleep_tabs_after = 10;
   $('nm').textContent = '· ' + s.name; hasPin = s.has_pin; KEYS = s.keys || []; recording = null; drawKeys();
   BOOLS.forEach(k => $(k).checked = !!s[k]); SELS.forEach(k => pick($(k), s[k]));
   $('new_tab_url').value = s.new_tab_url || ''; $('user_agent').value = s.user_agent || '';
@@ -171,7 +172,7 @@ function collect(restart, removePin) {
   const a = $('p1').value.trim(), b = $('p2').value.trim();
   if (a || b) { if (a.length < 4) return msg('PIN needs at least 4 characters', 'err'); if (a !== b) return msg('New PINs do not match', 'err'); }
   const o = { restart, remove_pin: !!removePin, pin: a, current: $('cur').value.trim() };
-  BOOLS.forEach(k => o[k] = $(k).checked); SELS.forEach(k => o[k] = k === 'toolbar_style' ? $(k).value : parseFloat($(k).value));
+  BOOLS.forEach(k => o[k] = $(k).checked); SELS.forEach(k => { const v = k === 'toolbar_style' ? $(k).value : parseFloat($(k).value); if (v === v && v !== '') o[k] = v; });
   o.shortcuts = Object.fromEntries(KEYS.map(k => [k.id, k.keys]));
   o.new_tab_url = $('new_tab_url').value.trim(); o.user_agent = $('user_agent').value.trim();
   send('s_save:' + JSON.stringify(o));

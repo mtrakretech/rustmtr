@@ -8,6 +8,9 @@
     const cb = {};
     let n = 0;
     g.__rpx = {
+      // The app calls w() when this extension has new changes / messages (no busy polling).
+      wakers: [],
+      w: () => g.__rpx.wakers.forEach((f) => f()),
       r: (i, v) => {
         const f = cb[i];
         delete cb[i];
@@ -115,7 +118,6 @@
   // A message goes to the extension's other pages (background, popup, content scripts);
   // the first sendResponse() comes back (or undefined after a few seconds).
   const waiting = {};
-  let fast = 0;
   const send = (msg, f) =>
     done(
       call('send', { data: msg === undefined ? null : msg, src: src }).then(
@@ -123,7 +125,6 @@
           new Promise((res) => {
             if (!r || !r.mid) return res(undefined);
             waiting[r.mid] = res;
-            fast = Date.now() + 5000;
             setTimeout(() => { if (waiting[r.mid]) { delete waiting[r.mid]; res(undefined); } }, 5000);
           })
       ),
@@ -247,15 +248,16 @@
       }
       seq = r.seq;
     });
-  let busy = false;
+  let busy = false, again = false;
   const tick = () => {
-    if (busy || (document.hidden && !E.bg && seq >= 0)) return;
+    if (busy) { again = true; return; }
     busy = true;
-    poll().finally(() => { busy = false; });
+    poll().finally(() => { busy = false; if (again) { again = false; tick(); } });
   };
   tick();
-  setInterval(() => { if (Date.now() < fast || E.bg) tick(); }, 120);
-  setInterval(tick, 700);
+  g.__rpx.wakers.push(tick);
+  // Safety net only; changes and messages arrive through __rpx.w().
+  setInterval(() => { if (!document.hidden || E.bg) tick(); }, 10000);
   // Chrome sizes a toolbar popup to its content (max 800 x 600).
   const popup = ((E.manifest.action || E.manifest.browser_action || {}).default_popup || '').replace(/^\//, '');
   if (!own && !E.bg && popup && location.pathname.replace(/^\//, '') === popup.split(/[?#]/)[0]) {

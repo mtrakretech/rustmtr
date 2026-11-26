@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.12 — 2026-11-26
+- Settings could save an empty value (`"sleep_tabs_after": null`) into the app's JSON, and one bad
+  value made the whole settings file fail to load; Settings no longer writes it and apps now ignore such values
+- Linux extensions: no more busy polling — extension pages / content scripts are woken by the app when
+  something changes (was 8 checks a second per background page; ~40× fewer wake-ups)
+
 ## v1.1.11 — 2026-11-25
 - Much less memory with many tabs: restored tabs stay asleep until you open them, and background tabs
   unused for 10 minutes go to sleep (Linux: their web process ends, freeing all of its memory) and

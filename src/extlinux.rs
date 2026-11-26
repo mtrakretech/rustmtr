@@ -443,6 +443,8 @@ struct Added {
 }
 
 thread_local! {
+    /// Views that run extension code: (view, true = extension page in its own world).
+    static LISTENERS: std::cell::RefCell<Vec<(glib::WeakRef<webkit2gtk::WebView>, bool)>> = Default::default();
     static ADDED: std::cell::RefCell<HashMap<usize, Added>> = Default::default();
 }
 
@@ -475,6 +477,11 @@ fn listen(view: &webkit2gtk::WebView, worlds: Vec<Option<String>>) {
     if !first {
         return;
     }
+    LISTENERS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.retain(|(w, _)| w.upgrade().is_some());
+        l.push((glib::object::ObjectExt::downgrade(view), page));
+    });
     let weak = glib::object::ObjectExt::downgrade(view);
     ucm.connect_script_message_received(Some("rpx"), move |_, msg| {
         let Some(view) = weak.upgrade() else { return };
@@ -504,7 +511,35 @@ fn listen(view: &webkit2gtk::WebView, worlds: Vec<Option<String>>) {
             None::<&gio::Cancellable>,
             |_| {},
         );
+        // Something new for this extension's other pages: wake them up.
+        if matches!(
+            req["op"].as_str(),
+            Some("set" | "remove" | "clear" | "send" | "resp")
+        ) {
+            if let Some(ext) = req["ext"].as_str() {
+                wake(ext);
+            }
+        }
     });
+}
+
+fn wake(ext: &str) {
+    let views: Vec<_> = LISTENERS.with(|l| {
+        l.borrow()
+            .iter()
+            .filter_map(|(w, page)| Some((w.upgrade()?, *page)))
+            .collect()
+    });
+    let world = format!("rpext-{ext}");
+    for (v, page) in views {
+        v.evaluate_javascript(
+            "window.__rpx&&__rpx.w&&__rpx.w()",
+            if page { None } else { Some(world.as_str()) },
+            None,
+            None::<&gio::Cancellable>,
+            |_| {},
+        );
+    }
 }
 
 /// Chrome match pattern -> WebKit allow-list pattern.

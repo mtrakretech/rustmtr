@@ -218,7 +218,18 @@ pub fn read_app(exe: &std::path::Path) -> Option<AppConfig> {
             }
         }
     }
-    serde_json::from_value(base).ok()
+    match serde_json::from_value::<AppConfig>(base.clone()) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            // One bad value (e.g. null for a number) must not lose the whole settings file:
+            // drop the nulls and fall back to the defaults for those fields.
+            eprintln!("warning: settings: {e} — ignoring empty values");
+            if let serde_json::Value::Object(b) = &mut base {
+                b.retain(|_, v| !v.is_null());
+            }
+            serde_json::from_value(base).ok()
+        }
+    }
 }
 
 impl AppConfig {
