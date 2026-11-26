@@ -7,6 +7,8 @@
 //!   with a persistent profile, so logins survive reboots.
 
 mod config;
+#[cfg(target_os = "linux")]
+mod dnr;
 mod ext;
 #[cfg(target_os = "linux")]
 mod extlinux;

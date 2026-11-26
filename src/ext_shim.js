@@ -4,6 +4,9 @@
 (function () {
   const E = __RPX_EXT__;
   const g = typeof globalThis !== 'undefined' ? globalThis : window;
+  // Several scripts of one extension share a world: set chrome.* up once.
+  if (g.__rpxShim === E.id) return;
+  g.__rpxShim = E.id;
   if (!g.__rpx) {
     const cb = {};
     let n = 0;
@@ -59,6 +62,13 @@
   };
   const onChanged = ev();
   const onMessage = ev();
+  // Messages that arrived before anyone listened (a background page still starting up).
+  const early = [];
+  const addMsg = onMessage.addListener;
+  onMessage.addListener = (f) => {
+    addMsg(f);
+    if (early.length) setTimeout(() => { while (early.length) deliver(early.shift()); }, 0);
+  };
   const pick = (all, keys) => {
     if (keys === null || keys === undefined) return Object.assign({}, all);
     const out = {};
@@ -131,13 +141,21 @@
       f
     );
   const deliver = (e) => {
+    if (!onMessage.hasListeners()) {
+      if (E.bg && early.length < 200) early.push(e);
+      return;
+    }
     let answered = false;
     const reply = (v) => {
       if (answered) return;
       answered = true;
       call('resp', { to: e.mid, data: v === undefined ? null : v, src: src });
     };
-    const sender = { id: E.id, url: e.url || '', origin: e.url ? new URL(e.url).origin : '', tab: tab(), frameId: 0 };
+    let origin = '';
+    try { origin = e.url ? new URL(e.url).origin : ''; } catch (x) {}
+    // From a content script: its own tab. From an extension page: no tab, like Chrome.
+    const t = e.tab ? Object.assign(tab(), { id: e.tab, url: e.url || '', active: e.tab === active.id }) : undefined;
+    const sender = { id: E.id, url: e.url || '', origin: origin, tab: t, frameId: 0, documentId: String(e.tab || 0) };
     for (const l of onMessage._list()) {
       try {
         const x = l(e.data, sender, reply);
@@ -175,7 +193,7 @@
   // content scripts see their own page.
   const own = location.protocol !== 'rpext:';
   let active = { url: own ? location.href : '', title: own ? document.title : '', icon: '' };
-  const tab = () => ({ id: 1, index: 0, windowId: 1, active: true, highlighted: true, pinned: false, incognito: false, url: own ? location.href : active.url, title: own ? document.title : active.title, favIconUrl: active.icon || undefined, status: 'complete' });
+  const tab = () => ({ id: active.id || 1, index: 0, windowId: 1, active: true, highlighted: true, pinned: false, incognito: false, url: own ? location.href : active.url, title: own ? document.title : active.title, favIconUrl: active.icon || undefined, status: 'complete' });
   const fresh = () => (own ? Promise.resolve(tab()) : call('tab').then((t) => { if (t) active = t; return tab(); }));
   const tabs = {
     query: (q, f) => done(fresh().then((t) => [t]), f),
@@ -189,7 +207,11 @@
       return done(call('open', { url: u }), f);
     },
     update: (id, o, f) => done(Promise.resolve(tab()), typeof id === 'object' ? o : f),
-    reload: () => location.reload(),
+    reload: (id, o, f) => {
+      if (own) { location.reload(); return Promise.resolve(); }
+      f = [id, o, f].find((x) => typeof x === 'function');
+      return done(call('reload', { tab: typeof id === 'number' ? id : undefined }), f);
+    },
     onUpdated: ev(),
     onActivated: ev(),
     onRemoved: ev(),
@@ -206,19 +228,124 @@
     },
     extension: { getURL: getURL, inIncognitoContext: false, getBackgroundPage: () => null, getViews: () => [] },
     tabs: tabs,
-    windows: { getCurrent: (o, f) => done(Promise.resolve({ id: 1, focused: true }), typeof o === 'function' ? o : f), WINDOW_ID_CURRENT: -2 },
+    windows: {
+      getCurrent: (o, f) => done(Promise.resolve({ id: 1, focused: true }), typeof o === 'function' ? o : f),
+      get: (i, o, f) => done(Promise.resolve({ id: 1, focused: true }), [o, f].find((x) => typeof x === 'function')),
+      getAll: (o, f) => done(Promise.resolve([{ id: 1, focused: true }]), typeof o === 'function' ? o : f),
+      create: (o, f) => done(o && o.url ? call('open', { url: [].concat(o.url)[0] }) : Promise.resolve(), f),
+      update: (i, o, f) => done(Promise.resolve({ id: 1 }), f),
+      onRemoved: ev(),
+      onFocusChanged: ev(),
+      WINDOW_ID_CURRENT: -2,
+      WINDOW_ID_NONE: -1,
+    },
     permissions: {
       contains: (p, f) => done(Promise.resolve(true), f),
       request: (p, f) => done(Promise.resolve(true), f),
-      getAll: (f) => done(Promise.resolve({ permissions: (E.manifest || {}).permissions || [], origins: [] }), f),
+      // Installed extensions get their host access (there is no permission prompt here).
+      getAll: (f) => {
+        const m = E.manifest || {};
+        const o = [].concat(m.host_permissions || [], m.optional_host_permissions || []);
+        return done(Promise.resolve({ permissions: m.permissions || [], origins: o.length ? Array.from(new Set(o)) : ['<all_urls>'] }), f);
+      },
       onAdded: ev(),
       onRemoved: ev(),
     },
-    action: { setIcon: () => Promise.resolve(), setBadgeText: () => Promise.resolve(), setBadgeBackgroundColor: () => Promise.resolve(), setTitle: () => Promise.resolve(), onClicked: ev() },
+    action: {
+      setIcon: (o, f) => done(Promise.resolve(), f),
+      setBadgeText: (o, f) => done(Promise.resolve(), f),
+      getBadgeText: (o, f) => done(Promise.resolve(''), f),
+      setBadgeBackgroundColor: (o, f) => done(Promise.resolve(), f),
+      setBadgeTextColor: (o, f) => done(Promise.resolve(), f),
+      setTitle: (o, f) => done(Promise.resolve(), f),
+      getTitle: (o, f) => done(Promise.resolve(E.manifest.name || ''), f),
+      setPopup: (o, f) => done(Promise.resolve(), f),
+      getPopup: (o, f) => done(Promise.resolve(''), f),
+      enable: (i, f) => done(Promise.resolve(), f),
+      disable: (i, f) => done(Promise.resolve(), f),
+      isEnabled: (i, f) => done(Promise.resolve(true), f),
+      getUserSettings: (f) => done(Promise.resolve({ isOnToolbar: true }), f),
+      onClicked: ev(),
+      onUserSettingsChanged: ev(),
+    },
     contextMenus: { create: () => 0, update: () => {}, remove: () => {}, removeAll: () => {}, onClicked: ev() },
     commands: { getAll: (f) => done(Promise.resolve([]), f), onCommand: ev() },
     notifications: { create: (i, o, f) => done(Promise.resolve(typeof i === 'string' ? i : ''), typeof o === 'function' ? o : f), clear: (i, f) => done(Promise.resolve(true), f), onClicked: ev(), onClosed: ev(), onButtonClicked: ev() },
-    scripting: { executeScript: (o, f) => done(Promise.resolve([]), f), insertCSS: (o, f) => done(Promise.resolve(), f), removeCSS: (o, f) => done(Promise.resolve(), f) },
+    scripting: {
+      executeScript: (o, f) => {
+        o = o || {};
+        const t = (o.target || {}).tabId;
+        const a = { tab: t, world: o.world || 'ISOLATED', files: o.files || [], args: o.args || [] };
+        const fn = o.func || o.function;
+        if (fn) a.func = fn.toString();
+        return done(call('exec', a).then((r) => r || []), f);
+      },
+      insertCSS: (o, f) => done(call('css', { tab: ((o || {}).target || {}).tabId, css: (o || {}).css || '', files: (o || {}).files || [] }), f),
+      removeCSS: (o, f) => done(call('css', { tab: ((o || {}).target || {}).tabId, css: (o || {}).css || '', files: (o || {}).files || [], remove: true }), f),
+      registerContentScripts: (l, f) => done(call('cs_reg', { scripts: JSON.parse(JSON.stringify(l || [])) }), f),
+      updateContentScripts: (l, f) => done(call('cs_upd', { scripts: JSON.parse(JSON.stringify(l || [])) }), f),
+      unregisterContentScripts: (o, f) => {
+        if (typeof o === 'function') { f = o; o = undefined; }
+        return done(call('cs_unreg', { ids: (o && o.ids) || [] }), f);
+      },
+      getRegisteredContentScripts: (o, f) => {
+        if (typeof o === 'function') { f = o; o = undefined; }
+        return done(call('cs_get', { ids: (o && o.ids) || [] }).then((r) => r || []), f);
+      },
+    },
+    declarativeNetRequest: (() => {
+      const rules = (kind) => (o, f) => {
+        if (typeof o === 'function') { f = o; o = undefined; }
+        return done(call('dnr_rules', { kind: kind, ids: (o && o.ruleIds) || [] }).then((r) => r || []), f);
+      };
+      const update = (kind) => (o, f) => done(call('dnr_update', { kind: kind, add: JSON.parse(JSON.stringify((o && o.addRules) || [])), remove: (o && o.removeRuleIds) || [] }), f);
+      const rt = {};
+      for (const k of ['main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object', 'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webtransport', 'webbundle', 'other']) rt[k.toUpperCase()] = k;
+      return {
+        getEnabledRulesets: (f) => done(call('dnr_get').then((r) => r || []), f),
+        updateEnabledRulesets: (o, f) => done(call('dnr_set', { enable: (o && o.enableRulesetIds) || [], disable: (o && o.disableRulesetIds) || [] }), f),
+        getDynamicRules: rules('dynamic'),
+        updateDynamicRules: update('dynamic'),
+        getSessionRules: rules('session'),
+        updateSessionRules: update('session'),
+        getAvailableStaticRuleCount: (f) => done(Promise.resolve(300000), f),
+        getDisabledRuleIds: (o, f) => done(Promise.resolve([]), typeof o === 'function' ? o : f),
+        updateStaticRules: (o, f) => done(Promise.resolve(), f),
+        isRegexSupported: (o, f) => done(Promise.resolve({ isSupported: true }), f),
+        setExtensionActionOptions: (o, f) => done(Promise.resolve(), f),
+        testMatchOutcome: (o, f) => done(Promise.resolve({ matchedRules: [] }), f),
+        getMatchedRules: (o, f) => done(Promise.resolve({ rulesMatchedInfo: [] }), typeof o === 'function' ? o : f),
+        onRuleMatchedDebug: ev(),
+        ResourceType: rt,
+        RuleActionType: { BLOCK: 'block', REDIRECT: 'redirect', ALLOW: 'allow', UPGRADE_SCHEME: 'upgradeScheme', MODIFY_HEADERS: 'modifyHeaders', ALLOW_ALL_REQUESTS: 'allowAllRequests' },
+        DYNAMIC_RULESET_ID: '_dynamic',
+        SESSION_RULESET_ID: '_session',
+        GUARANTEED_MINIMUM_STATIC_RULES: 30000,
+        MAX_NUMBER_OF_STATIC_RULESETS: 100,
+        MAX_NUMBER_OF_ENABLED_STATIC_RULESETS: 50,
+        MAX_NUMBER_OF_DYNAMIC_RULES: 30000,
+        MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES: 5000,
+        MAX_NUMBER_OF_SESSION_RULES: 5000,
+        MAX_NUMBER_OF_UNSAFE_SESSION_RULES: 5000,
+        MAX_NUMBER_OF_REGEX_RULES: 1000,
+        MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL: 20,
+      };
+    })(),
+    userScripts: {
+      register: (l, f) => done(Promise.resolve(), f),
+      update: (l, f) => done(Promise.resolve(), f),
+      unregister: (o, f) => done(Promise.resolve(), typeof o === 'function' ? o : f),
+      getScripts: (o, f) => done(Promise.resolve([]), typeof o === 'function' ? o : f),
+      configureWorld: (o, f) => done(Promise.resolve(), f),
+      resetWorldConfiguration: (o, f) => done(Promise.resolve(), f),
+      getWorldConfigurations: (f) => done(Promise.resolve([]), f),
+    },
+    offscreen: {
+      createDocument: (o, f) => done(Promise.resolve(), f),
+      closeDocument: (f) => done(Promise.resolve(), f),
+      hasDocument: (f) => done(Promise.resolve(false), f),
+      Reason: {},
+    },
     alarms: { create: () => {}, clear: (n, f) => done(Promise.resolve(true), f), get: (n, f) => done(Promise.resolve(undefined), f), getAll: (f) => done(Promise.resolve([]), f), onAlarm: ev() },
   };
   chrome.browserAction = chrome.action;
@@ -227,13 +354,19 @@
   g.chrome = chrome;
   g.browser = chrome;
   // Changes and messages from the other pages of this extension (popup <-> content scripts).
-  let seq = -1;
+  // The background page also gets messages sent before it was running (content scripts of the
+  // first page often start first); other pages only see what happens after they load.
+  let seq = E.bg ? 0 : -1;
+  let first = true;
   const poll = () =>
     call('poll', { seq: seq }).then((r) => {
       if (!r) return;
+      const backlog = first;
+      first = false;
       if (seq >= 0) {
         for (const e of r.events || []) {
           if (e.src === src) continue;
+          if (backlog && e.kind !== 'msg') continue;
           if (e.kind === 'change') {
             onChanged._fire(e.changes, e.area);
             if (storage[e.area]) storage[e.area].onChanged._fire(e.changes);
@@ -254,7 +387,9 @@
     busy = true;
     poll().finally(() => { busy = false; if (again) { again = false; tick(); } });
   };
-  tick();
+  // A background page answers only once its own (module) scripts added their listeners.
+  if (E.bg && document.readyState !== 'complete') addEventListener('load', () => setTimeout(tick, 0));
+  else tick();
   g.__rpx.wakers.push(tick);
   // Safety net only; changes and messages arrive through __rpx.w().
   setInterval(() => { if (!document.hidden || E.bg) tick(); }, 10000);

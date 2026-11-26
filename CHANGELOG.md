@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.1.14 — 2026-11-26
+- Pages can scroll again where a box inside them scrolls sideways (e.g. code blocks on gpui.rs): the
+  Ctrl+wheel zoom listener now exists only while Ctrl is held (an always-on one stopped WebKit
+  passing the wheel on to the page)
+- Linux: ad blockers work. Extensions' `declarativeNetRequest` block lists are turned into WebKit
+  content blockers (compiled once, then cached in `data/content-filters`), and `chrome.scripting`
+  is real: registered content scripts (uBO Lite's YouTube ad scriptlets and cosmetic filters),
+  `insertCSS`, `executeScript`. adblock-tester.com: 46/100 → 100/100 with uBO Lite; YouTube's
+  player ad data is removed. Per-app / disabled extensions turn their blocking off
+- Linux: the background page now gets messages sent while it was still starting (first page's
+  content scripts were ignored); tabs have real ids for extensions
+- Windows: built on Linux with mingw when CI is unavailable — `WebView2Loader.dll` sits next to
+  rustpake.exe and is copied next to every app
+- `RUSTPAKE_EVAL=<js>` test hook: prints that expression's JSON in each tab after page loads
+
 ## v1.1.13 — 2026-11-26
 - Dashboard: apps it launched no longer stay behind as zombie processes after they exit
 

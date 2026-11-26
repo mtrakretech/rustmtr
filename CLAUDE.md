@@ -70,6 +70,14 @@ Builds natively on Ubuntu (dual boot; checkout `~/Projects/rustmtr/rustmtr`). We
   `rpext://<id>/…` scheme serves the files, `ext_shim.js` is the chrome.* stand-in (storage/i18n/messages via
   the `rpx` script-message handler + polling), content scripts = WebKit user scripts (ISOLATED → world
   `rpext-<id>`), background scripts run in a hidden page. Custom schemes can't do sync XHR.
+- Linux ad blocking: `dnr.rs` converts DNR block/allow rules to WebKit content-blocker JSON (redirect,
+  header and regex rules skipped — one bad regex makes WebKit reject the whole list); `extlinux::filters`
+  compiles via `WebKitUserContentFilterStore` (FFI, cached by a hash of the inputs) and adds it to every
+  tab. `scripting.registerContentScripts` entries are saved in `ext_storage/<id>.scripts.json` and injected
+  like manifest content scripts. `insertCSS` = adopted constructed stylesheet (user sheets don't reach
+  loaded pages; `<style>` hits CSP). Test: adblock-tester.com, `RUSTPAKE_EVAL='typeof ytInitialPlayerResponse.adPlacements'`.
+- A permanent non-passive `wheel` listener in page JS breaks WebKit scroll chaining out of inner
+  scroll boxes — only attach one while needed.
 - Wayland: tao `inner_size` includes CSD (title bar + shadow) → `win_size` uses the GTK content allocation;
   a size-allocate hook sends `UserEvent::Relayout`. Two layers in a `gtk::Overlay` (tabs / bar+overlays).
 - Linux runs apps with `GDK_BACKEND=x11` (XWayland, set in main.rs) so pin / positions work; WebKitGTK can't

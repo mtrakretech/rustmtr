@@ -718,12 +718,21 @@ const PAGE_JS: &str = r#"
   setInterval(report, 1000);
 
   // Ctrl + mouse wheel / touchpad pinch → smooth zoom (small steps, batched per frame).
-  let zAcc = 0, zRaf = 0;
-  window.addEventListener('wheel', (e) => {
-    if (!e.ctrlKey) return; e.preventDefault();
+  // The non-passive listener is attached only while Ctrl is down: a permanent one makes WebKit
+  // stop chaining wheel scrolls out of inner boxes (e.g. a sideways-scrolling code block).
+  // Touchpad pinch arrives as ctrlKey wheel events without a keydown, hence the mousemove check.
+  let zAcc = 0, zRaf = 0, zOn = false;
+  const zWheel = (e) => {
+    if (!e.ctrlKey) { zOff(); return; } e.preventDefault();
     zAcc += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
     if (!zRaf) zRaf = requestAnimationFrame(() => { zRaf = 0; const d = zAcc; zAcc = 0; if (d) send('zoom_by:' + (-d / 1000).toFixed(4)); });
-  }, { passive: false, capture: true });
+  };
+  const zOff = () => { if (zOn) { zOn = false; window.removeEventListener('wheel', zWheel, true); } };
+  const zArm = () => { if (!zOn) { zOn = true; window.addEventListener('wheel', zWheel, { passive: false, capture: true }); } };
+  window.addEventListener('keydown', (e) => { if (e.key === 'Control') zArm(); }, true);
+  window.addEventListener('keyup', (e) => { if (e.key === 'Control') zOff(); }, true);
+  window.addEventListener('blur', zOff);
+  window.addEventListener('mousemove', (e) => { if (e.ctrlKey) zArm(); }, { passive: true, capture: true });
   // Mouse at the top edge -> show the floating toolbar.
   let hv = 0;
   // Back in the page well below the toolbar → hide it (the toolbar's own mouseleave can be missed
@@ -3622,7 +3631,8 @@ fn render(
     }
     #[cfg(target_os = "linux")]
     if let Some(t) = tabs.get(active) {
-        crate::extlinux::set_active(&t.url, &t.title, &t.icon);
+        use wry::WebViewExtUnix;
+        crate::extlinux::set_active(&t.view.webview(), &t.url, &t.title, &t.icon);
     }
     if let Some(b) = bar {
         let st = serde_json::json!({
