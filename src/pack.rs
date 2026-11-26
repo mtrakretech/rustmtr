@@ -260,6 +260,7 @@ pub fn build(
             target.display()
         )
     })?;
+    copy_loader(&app_dir);
     // Pre-install extensions so the folder is complete before it's ever run or shared.
     if !cfg.extensions.is_empty() {
         let (dir, prune) = if cfg.shared_extensions {
@@ -524,6 +525,9 @@ pub fn update_app(exe: &std::path::Path) -> Result<(), String> {
     let mut program = app_program(img.as_ref(), true)?;
     program.extend(encode_payload(&cfg));
     // Write next to it then swap, so a failure never leaves a broken exe.
+    if let Some(d) = exe.parent() {
+        copy_loader(d);
+    }
     let tmp = exe.with_extension("rpnew");
     std::fs::write(&tmp, &program).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -535,6 +539,21 @@ pub fn update_app(exe: &std::path::Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         format!("{e} — is the app running? Quit it first (tray → Quit)")
     })
+}
+
+/// Builds linked against the WebView2 loader DLL (mingw) need it next to every app exe.
+/// MSVC builds link it statically and ship no DLL, so this does nothing there.
+fn copy_loader(dir: &std::path::Path) {
+    let Some(src) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("WebView2Loader.dll")))
+    else {
+        return;
+    };
+    let dst = dir.join("WebView2Loader.dll");
+    if src.is_file() && src != dst && !dst.is_file() {
+        let _ = std::fs::copy(&src, &dst);
+    }
 }
 
 /// Delete an app folder (exe, json, data) and its desktop shortcut.

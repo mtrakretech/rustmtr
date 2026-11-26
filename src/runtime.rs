@@ -181,6 +181,7 @@ const AUTH_HOSTS: &[&str] = &[
 #[derive(Debug)]
 enum UserEvent {
     /// Content area of a window changed size (Linux size-allocate).
+    #[cfg_attr(windows, allow(dead_code))]
     Relayout(tao::window::WindowId),
     Show,
     /// IPC from the toolbar (tab = None) or a tab's page.
@@ -215,6 +216,7 @@ enum UserEvent {
     /// A download finished (ok, saved file path).
     Downloaded(bool, String),
     /// Linux: an extension page asked for its options page / a new tab.
+    #[cfg_attr(windows, allow(dead_code))]
     ExtRequest,
     /// Message for the user, shown as a toast in the active tab.
     Notice(String),
