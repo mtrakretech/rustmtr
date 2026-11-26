@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same installer as rustpake.wxs, in the WiX v3 format that msitools' wixl reads, for building on Linux
+     without CI: wixl -a x64 -D Version=X.Y.Z -D Dir=<folder with rustpake.exe + WebView2Loader.dll>
+          -o rustpake-setup.msi installer/rustpake-wixl.wxs   (run from the repo root) -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="rustpake" Manufacturer="MTR" Version="$(var.Version)" Language="1033"
+           UpgradeCode="6f1c2a8e-4b7d-4e55-9a3c-2d7e0b9f51a4">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of rustpake is already installed." />
+    <Media Id="1" Cabinet="rp.cab" EmbedCab="yes" />
+    <Icon Id="rustpake.ico" SourceFile="assets/rustpake.ico" />
+    <Property Id="ARPPRODUCTICON" Value="rustpake.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/mtrakretech/rustmtr" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsDir" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="rustpake">
+            <Component Id="MainExe" Guid="3b8f0e1c-7a42-4d6e-9f15-0c2b7d84a9e1" Win64="yes">
+              <File Id="rustpakeExe" Source="$(var.Dir)/rustpake.exe" Name="rustpake.exe" />
+              <File Id="wv2loader" Source="$(var.Dir)/WebView2Loader.dll" Name="WebView2Loader.dll" />
+              <RegistryValue Root="HKCU" Key="Software\rustpake" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+              <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenuShortcut" Guid="9d2c6a40-1e5b-4f73-8b0a-5e9c3f71d2b6" Win64="yes">
+          <Shortcut Id="StartMenu" Name="rustpake" Description="Turn any website into a desktop app"
+                    Target="[INSTALLFOLDER]rustpake.exe" WorkingDirectory="INSTALLFOLDER" Icon="rustpake.ico" />
+          <RegistryValue Root="HKCU" Key="Software\rustpake" Name="startmenu" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="DesktopShortcut" Guid="c7e41b9a-6f08-4a2d-b3c5-82a1d0f6e943" Win64="yes">
+          <Shortcut Id="Desktop" Name="rustpake" Description="Turn any website into a desktop app"
+                    Target="[INSTALLFOLDER]rustpake.exe" WorkingDirectory="INSTALLFOLDER" Icon="rustpake.ico" />
+          <RegistryValue Root="HKCU" Key="Software\rustpake" Name="desktop" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="rustpake" Level="1">
+      <ComponentRef Id="MainExe" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+  </Product>
+</Wix>
