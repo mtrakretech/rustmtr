@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.15
+- Check GitHub Releases when the packer starts and automatically install a newer Windows build.
+- Preserve packed app behavior: app-data executables do not replace themselves with the packer.
+
 ## v1.1.14 — 2026-11-26
 - Pages can scroll again where a box inside them scrolls sideways (e.g. code blocks on gpui.rs): the
   Ctrl+wheel zoom listener now exists only while Ctrl is held (an always-on one stopped WebKit

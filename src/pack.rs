@@ -541,6 +541,98 @@ pub fn update_app(exe: &std::path::Path) -> Result<(), String> {
     })
 }
 
+/// Fetch the latest public Windows build and replace this installation without touching app data.
+pub fn update_self() -> Result<String, String> {
+    let release_text =
+        ureq::get("https://api.github.com/repos/mtrakretech/rustmtr/releases/latest")
+            .header("User-Agent", "rustpake-updater")
+            .call()
+            .map_err(|e| format!("GitHub release check failed: {e}"))?
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("Invalid GitHub release response: {e}"))?;
+    let release: serde_json::Value = serde_json::from_str(&release_text)
+        .map_err(|e| format!("Invalid GitHub release response: {e}"))?;
+    let tag = release["tag_name"]
+        .as_str()
+        .ok_or("GitHub release has no tag")?;
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let current = env!("CARGO_PKG_VERSION");
+    let parts = |v: &str| {
+        v.split('.')
+            .map(|n| n.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    if parts(version) <= parts(current) {
+        return Ok(format!("rustpake is already up to date ({current})"));
+    }
+    let asset = release["assets"]
+        .as_array()
+        .and_then(|assets| assets.iter().find(|a| a["name"] == "rustpake.exe"))
+        .ok_or("Latest GitHub release has no rustpake.exe asset")?;
+    let url = asset["browser_download_url"]
+        .as_str()
+        .ok_or("Release asset has no download URL")?;
+    let bytes = ureq::get(url)
+        .header("User-Agent", "rustpake-updater")
+        .call()
+        .map_err(|e| format!("Download failed: {e}"))?
+        .body_mut()
+        .with_config()
+        .limit(100 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if bytes.len() < 1024 || !bytes.starts_with(b"MZ") {
+        return Err("Downloaded file is not a valid Windows executable".into());
+    }
+    let expected = asset["digest"]
+        .as_str()
+        .and_then(|d| d.strip_prefix("sha256:"));
+    if let Some(expected) = expected {
+        use sha2::{Digest, Sha256};
+        let actual = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        if actual != expected {
+            return Err("Downloaded executable failed the GitHub SHA-256 check".into());
+        }
+    }
+    let current = std::env::current_exe().map_err(|e| e.to_string())?;
+    let staged = current.with_extension("update.exe");
+    std::fs::write(&staged, &bytes).map_err(|e| format!("Could not stage update: {e}"))?;
+    let script = format!(
+        "$ErrorActionPreference='Stop'; Start-Sleep -Seconds 2; $ok=$false; for($i=0;$i -lt 15;$i++){{ try {{ Move-Item -LiteralPath '{}' -Destination '{}' -Force; $ok=$true; break }} catch {{ Start-Sleep -Milliseconds 500 }} }}; if(-not $ok){{ exit 1 }}; Start-Process -FilePath '{}'",
+        staged.display().to_string().replace('\'', "''"),
+        current.display().to_string().replace('\'', "''"),
+        current.display().to_string().replace('\'', "''"),
+    );
+    #[cfg(windows)]
+    {
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Could not start installer: {e}"))?;
+        std::process::exit(0);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = script;
+        let _ = std::fs::remove_file(staged);
+        Err("Self-update is supported only on Windows".into())
+    }
+}
+
 /// Builds linked against the WebView2 loader DLL (mingw) need it next to every app exe.
 /// MSVC builds link it statically and ship no DLL, so this does nothing there.
 fn copy_loader(dir: &std::path::Path) {

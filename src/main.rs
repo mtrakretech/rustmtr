@@ -59,6 +59,13 @@ fn main() {
         };
         std::env::set_var("GST_PLUGIN_FEATURE_RANK", rank);
     }
+    // The packer checks GitHub on launch. Packed website apps carry a payload and
+    // must not replace themselves with the un-packed manager executable.
+    if config::read_embedded().is_none() {
+        if let Err(e) = pack::update_self() {
+            eprintln!("Update check: {e}");
+        }
+    }
     match config::read_embedded() {
         Some(cfg) => {
             if let Err(e) = runtime::run(cfg) {
