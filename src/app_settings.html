@@ -65,6 +65,7 @@ kbd{font:600 11.5px "Segoe UI",sans-serif;padding:2px 7px;border-radius:6px;back
     <div class="row"><div class="t"><b>Pin on top</b><span>Stay above other windows</span></div><label class="sw"><input type="checkbox" id="always_on_top"><i></i></label></div>
     <div class="row"><div class="t"><b>Hide to tray on close</b><span>Keeps running in the background</span></div><label class="sw"><input type="checkbox" id="tray"><i></i></label></div>
     <div class="row"><div class="t"><b>Start hidden in tray</b></div><label class="sw"><input type="checkbox" id="start_hidden"><i></i></label></div>
+    <div class="row"><div class="t"><b>Background notifications</b><span>Keep pages running after closing the window. Quit completely stops alerts. (restart)</span></div><label class="sw"><input type="checkbox" id="background_notifications"><i></i></label></div>
     <div class="row"><div class="t"><b>Start with Windows</b></div><label class="sw"><input type="checkbox" id="autostart"><i></i></label></div>
   </div>
   <div class="card"><h2>🧭 Toolbar &amp; tabs</h2><p class="d">Controls at the top of the window.</p>
@@ -95,7 +96,7 @@ kbd{font:600 11.5px "Segoe UI",sans-serif;padding:2px 7px;border-radius:6px;back
   <button id="save">Save</button><button class="p" id="saver">Save &amp; restart</button></div>
 <script>
 const send = m => window.ipc.postMessage(m), $ = id => document.getElementById(id);
-const BOOLS = ['tabs', 'center','maximized','always_on_top','tray','start_hidden','autostart','toolbar','restore_tabs','multi_account','external_links','disable_context_menu','devtools'];
+const BOOLS = ['tabs', 'center','maximized','always_on_top','tray','start_hidden','background_notifications','autostart','toolbar','restore_tabs','multi_account','external_links','disable_context_menu','devtools'];
 const SELS = ['toolbar_style','toolbar_scale','zoom','lock_timeout','sleep_tabs_after'];
 let hasPin = false, KEYS = [];
 const comboOf = (e) => {

@@ -389,14 +389,28 @@ fn autostart_enabled(name: &str) -> bool {
 }
 
 #[cfg(not(windows))]
-fn set_autostart(name: &str, on: bool) {
+fn set_autostart(name: &str, on: bool, background: bool) {
     let Some(p) = autostart_file(name) else {
         return;
     };
     if on {
         let exe = std::env::current_exe().unwrap_or_default();
         let _ = std::fs::create_dir_all(p.parent().unwrap_or(Path::new(".")));
-        let _ = std::fs::write(&p, crate::pack::desktop_entry(&exe, name));
+        let entry = crate::pack::desktop_entry(&exe, name);
+        let entry = if background {
+            let mut out = String::new();
+            for line in entry.lines() {
+                out.push_str(line);
+                if line.starts_with("Exec=") {
+                    out.push_str(" --background");
+                }
+                out.push(char::from(10));
+            }
+            out
+        } else {
+            entry
+        };
+        let _ = std::fs::write(&p, entry);
     } else {
         let _ = std::fs::remove_file(&p);
     }
@@ -413,20 +427,18 @@ fn autostart_enabled(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn set_autostart(name: &str, on: bool) {
+fn set_autostart(name: &str, on: bool, background: bool) {
     let exe = std::env::current_exe().unwrap_or_default();
     if on {
+        let command = format!(
+            "{q}{}{q}{}",
+            exe.display(),
+            if background { " --background" } else { "" },
+            q = char::from(34)
+        );
         let _ = hidden("reg")
             .args([
-                "add",
-                RUN_KEY,
-                "/v",
-                name,
-                "/t",
-                "REG_SZ",
-                "/d",
-                &format!("\"{}\"", exe.display()),
-                "/f",
+                "add", RUN_KEY, "/v", name, "/t", "REG_SZ", "/d", &command, "/f",
             ])
             .status();
     } else {
@@ -1531,6 +1543,9 @@ pub fn ext_request() {
 }
 
 pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let background = cfg.background_notifications();
+    let use_tray = cfg.tray || background;
+    let background_launch = background && std::env::args().any(|a| a == "--background");
     let data_dir = cfg.data_dir();
     std::fs::create_dir_all(&data_dir)?;
     // "Clear data & log out" leaves a marker, handled before any webview exists.
@@ -1602,7 +1617,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|i| a.get(i + 1).cloned())
     };
     // ---- single instance ----------------------------------------------------------------------
-    if cfg.single_instance {
+    if cfg.single_instance || background {
         let port = instance_port(&cfg.name);
         let restarted = std::env::args().any(|a| a == "--restarted");
         let mut listener = TcpListener::bind(("127.0.0.1", port));
@@ -1649,6 +1664,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             }
             Err(_) => {
                 if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
+                    if background_launch {
+                        return Ok(());
+                    }
                     let msg = match &ext_opts_pending {
                         Some(id) => format!("extopts:{id}").into_bytes(),
                         None if want_settings => b"settings".to_vec(),
@@ -1807,7 +1825,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     0
                 };
             // Restored background tabs stay asleep until opened (like Chrome).
-            let sleep = i != active;
+            let sleep = i != active && !background;
             let view = make_tab(
                 &mut web,
                 &window,
@@ -1938,7 +1956,15 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     let m_clear = MenuItem::new("Clear data && log out", true, None);
     let m_lock = item("Lock now", "Ctrl+Shift+L", true);
     let m_lockset = MenuItem::new("PIN lock…", true, None);
-    let m_quit = MenuItem::new("Quit", true, None);
+    let m_quit = MenuItem::new(
+        if background {
+            "Quit completely (stop notifications)"
+        } else {
+            "Quit"
+        },
+        true,
+        None,
+    );
     for (id, a) in [
         (m_show.id(), Action::Show),
         (m_new.id(), Action::NewTab),
@@ -2003,7 +2029,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     MenuEvent::set_event_handler(Some(move |e| {
         let _ = p1.send_event(UserEvent::Menu(e));
     }));
-    let _tray = if cfg.tray {
+    let tray = if use_tray {
         let p2 = proxy.clone();
         TrayIconEvent::set_event_handler(Some(move |e| {
             let _ = p2.send_event(UserEvent::Tray(e));
@@ -2015,13 +2041,20 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
             if let Ok(i) = tray_icon::Icon::from_rgba(rgba.clone(), *w, *h) {
                 tb = tb.with_icon(i);
             }
+        } else {
+            let img = crate::pack::brand_icon().into_rgba8();
+            let (w, h) = img.dimensions();
+            if let Ok(i) = tray_icon::Icon::from_rgba(img.into_raw(), w, h) {
+                tb = tb.with_icon(i);
+            }
         }
         tb.build().ok()
     } else {
         None
     };
 
-    if !cfg.start_hidden {
+    let can_hide = tray.is_some();
+    if !(can_hide && (cfg.start_hidden || background_launch)) {
         window.set_visible(true);
         window.set_focus();
     }
@@ -2150,8 +2183,10 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 Event::WindowEvent { event, .. } => match event {
                     WindowEvent::CloseRequested => {
                         save_window(&state_file, &window, zoom);
-                        if cfg.tray {
+                        if can_hide {
                             window.set_visible(false);
+                        } else if background {
+                            window.set_minimized(true);
                         } else {
                             *control_flow = ControlFlow::Exit;
                         }
@@ -2411,7 +2446,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                             "minimize" => {
-                                if cfg.tray {
+                                if can_hide {
                                     window.set_visible(false);
                                 } else {
                                     window.set_minimized(true);
@@ -2611,6 +2646,9 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                 st["lock_timeout"] = lock_timeout.into();
                                 st["always_on_top"] = pinned.into();
                                 st["autostart"] = autostart_enabled(&cfg.name).into();
+                                if st["background_notifications"].is_null() {
+                                    st["background_notifications"] = background.into();
+                                }
                                 st["lock_pin"] = serde_json::Value::Null;
                                 st["keys"] = shortcut_list(&shortcuts)
                                     .into_iter()
@@ -2654,8 +2692,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                                     pin_len = new_pin.chars().count();
                                 }
                                 let want_auto = v["autostart"].as_bool().unwrap_or(false);
-                                if want_auto != autostart_enabled(&cfg.name) {
-                                    set_autostart(&cfg.name, want_auto);
+                                if want_auto || want_auto != autostart_enabled(&cfg.name) {
+                                    set_autostart(&cfg.name, want_auto, v["background_notifications"].as_bool().unwrap_or(background));
                                     m_auto.set_checked(want_auto);
                                 }
                                 if let Some(o) = v.as_object_mut() {
@@ -2874,7 +2912,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 UserEvent::Tick => {
-                    sleep_idle_tabs(&tabs, active, cfg.sleep_tabs_after);
+                    if !background { sleep_idle_tabs(&tabs, active, cfg.sleep_tabs_after); }
                     if !locked {
                         for t in &tabs {
                             if !t.asleep.get() && host_of(&t.url).as_deref() == Some("workspace.violakrd.com") {
@@ -3326,7 +3364,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Action::Autostart => {
-                        set_autostart(&cfg.name, !autostart_enabled(&cfg.name));
+                        set_autostart(&cfg.name, !autostart_enabled(&cfg.name), background);
                         m_auto.set_checked(autostart_enabled(&cfg.name));
                     }
                     Action::Shortcut => {

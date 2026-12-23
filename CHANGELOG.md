@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.18
+- Background notifications mode keeps the browser alive after the window closes, including restored tabs. Enabled by default for Viola Workspace, configurable for other apps. Explicit Quit completely stops it.
+- Start-on-login can launch the notification process in the background without opening a window. Reopening the app focuses its existing profile rather than creating a duplicate process.
+- Existing app updates retain login data and settings; no notification permission is granted automatically.
+
 ## v1.1.17
 - Windows: change the current site's saved notification permission directly from the app menu, without clearing login data; log native notification delivery events.
 - Viola Workspace: when Web Push cannot subscribe, poll its existing authenticated inbox while the unlocked app stays open and display real website notifications with title, body and icon. A native push subscription takes priority. No background delivery while the process is closed.

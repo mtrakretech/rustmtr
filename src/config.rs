@@ -19,6 +19,8 @@ pub struct AppConfig {
     pub always_on_top: bool,
     /// Minimize to the system tray instead of quitting when the window is closed.
     pub tray: bool,
+    /// Keep a background browser process after closing the window. None enables it for Viola.
+    pub background_notifications: Option<bool>,
     /// Start hidden in the tray (useful with Windows autostart).
     pub start_hidden: bool,
     pub devtools: bool,
@@ -96,6 +98,7 @@ impl Default for AppConfig {
             fullscreen: false,
             always_on_top: false,
             tray: false,
+            background_notifications: None,
             start_hidden: false,
             devtools: false,
             user_agent: None,
@@ -132,6 +135,13 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    pub fn background_notifications(&self) -> bool {
+        self.background_notifications.unwrap_or_else(|| {
+            self.url.starts_with("https://workspace.violakrd.com/")
+                || self.url == "https://workspace.violakrd.com"
+        })
+    }
+
     /// Folder that holds the WebView2 profile (cookies, localStorage, IndexedDB) and window state.
     /// `%LOCALAPPDATA%\rustpake\<name>` — survives reboots and app updates.
     pub fn data_dir(&self) -> PathBuf {
@@ -323,5 +333,18 @@ mod tests {
     #[test]
     fn no_payload() {
         assert!(split_payload(b"MZ plain exe without trailer").1.is_none());
+    }
+
+    #[test]
+    fn background_notifications_defaults_and_override() {
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.background_notifications());
+        cfg.url = "https://workspace.violakrd.com/".into();
+        assert!(cfg.background_notifications());
+        cfg.background_notifications = Some(false);
+        assert!(!cfg.background_notifications());
+        cfg.background_notifications = Some(true);
+        cfg.url = "https://example.com".into();
+        assert!(cfg.background_notifications());
     }
 }

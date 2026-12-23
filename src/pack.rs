@@ -28,6 +28,8 @@ OPTIONS:
         --always-on-top          Keep window above others
         --no-resize              Fixed-size window
         --tray                   Close button hides to system tray
+        --background-notifications Keep notifications running after closing the window
+        --no-background-notifications Disable background notification mode
         --start-hidden           Start hidden in tray (implies --tray)
         --user-agent <UA>        Custom user agent
         --inject-css <FILE>      CSS file injected into every page
@@ -100,6 +102,8 @@ pub fn cli() -> Result<(), String> {
             "--always-on-top" => cfg.always_on_top = true,
             "--no-resize" => cfg.resizable = false,
             "--tray" => cfg.tray = true,
+            "--background-notifications" => cfg.background_notifications = Some(true),
+            "--no-background-notifications" => cfg.background_notifications = Some(false),
             "--start-hidden" => {
                 cfg.start_hidden = true;
                 cfg.tray = true;
