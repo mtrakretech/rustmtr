@@ -1,6 +1,6 @@
 [package]
 name = "rustpake"
-version = "1.1.16"
+version = "1.1.17"
 edition = "2021"
 description = "Turn any URL into a tiny, fast desktop app for Windows and Linux (Rust + WebView2 / WebKitGTK)"
 license = "MIT"
@@ -26,6 +26,7 @@ webkit2gtk = { version = "2.0", features = ["v2_40"] }
 javascriptcore-rs = "=1.1"
 
 [target.'cfg(windows)'.dependencies]
+url = "2"
 editpe = "0.2.4"
 windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory"] }
 webview2-com = "0.39"

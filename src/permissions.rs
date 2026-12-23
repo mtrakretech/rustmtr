@@ -6,7 +6,7 @@ mod platform {
     use super::*;
     use std::cell::RefCell;
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    use windows::core::PWSTR;
+    use windows::core::{Interface, HSTRING, PWSTR};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     use wry::WebViewExtWindows;
 
@@ -44,6 +44,15 @@ mod platform {
 
     pub fn attach(view: &WebView, wake: impl Fn() + 'static) -> windows::core::Result<()> {
         unsafe {
+            if let Ok(web) = view.webview().cast::<ICoreWebView2_24>() {
+                let _ = web.add_NotificationReceived(
+                    &webview2_com::NotificationReceivedEventHandler::create(Box::new(|_, _| {
+                        crate::runtime::applog("WebView2 notification received");
+                        Ok(())
+                    })),
+                    &mut 0,
+                );
+            }
             view.webview().add_PermissionRequested(
                 &webview2_com::PermissionRequestedEventHandler::create(Box::new(move |_, args| {
                     let Some(args) = args else { return Ok(()) };
@@ -83,6 +92,14 @@ Allow this site to {label}?"
                             } else {
                                 COREWEBVIEW2_PERMISSION_STATE_DENY
                             });
+                            if let Ok(a) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>()
+                            {
+                                let _ = a.SetHandled(true);
+                            }
+                            if let Ok(a) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()
+                            {
+                                let _ = a.SetSavesInProfile(true);
+                            }
                             let _ = deferral.Complete();
                         }))
                     });
@@ -93,10 +110,54 @@ Allow this site to {label}?"
             )
         }
     }
+    pub fn notification_settings(view: &WebView) -> Result<(), String> {
+        let url = view.url().map_err(|e| e.to_string())?;
+        let uri = url::Url::parse(&url).map_err(|e| e.to_string())?;
+        if !matches!(uri.scheme(), "http" | "https") {
+            return Err("Open a website first".into());
+        }
+        let origin = uri.origin().ascii_serialization();
+        let title: Vec<u16> = "Website notifications".encode_utf16().chain([0]).collect();
+        let message: Vec<u16> = format!("{origin}: Allow notifications? Yes = Allow, No = Block, Cancel = keep current setting.").encode_utf16().chain([0]).collect();
+        unsafe {
+            let profile = view
+                .webview()
+                .cast::<ICoreWebView2_13>()
+                .and_then(|v| v.Profile())
+                .and_then(|p| p.cast::<ICoreWebView2Profile4>())
+                .map_err(|e| e.to_string())?;
+            let answer = MessageBoxW(
+                std::ptr::null_mut(),
+                message.as_ptr(),
+                title.as_ptr(),
+                MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3 | MB_SETFOREGROUND | MB_TOPMOST,
+            );
+            let state = match answer {
+                IDYES => COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                IDNO => COREWEBVIEW2_PERMISSION_STATE_DENY,
+                _ => return Ok(()),
+            };
+            let handler =
+                webview2_com::SetPermissionStateCompletedHandler::create(Box::new(move |result| {
+                    crate::runtime::applog(&format!(
+                        "Notification permission for {origin}: {result:?}"
+                    ));
+                    Ok(())
+                }));
+            profile
+                .SetPermissionState(
+                    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+                    &HSTRING::from(uri.origin().ascii_serialization()),
+                    state,
+                    &handler,
+                )
+                .map_err(|e| e.to_string())
+        }
+    }
 }
 
 #[cfg(windows)]
-pub use platform::{attach, drain};
+pub use platform::{attach, drain, notification_settings};
 
 #[cfg(target_os = "linux")]
 pub fn attach(view: &WebView) {

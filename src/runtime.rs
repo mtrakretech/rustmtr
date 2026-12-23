@@ -288,6 +288,8 @@ enum Action {
     Shortcut,
     Settings,
     SettingsJson,
+    #[cfg(windows)]
+    Notifications,
     Folder,
     ClearData,
     Quit,
@@ -314,7 +316,7 @@ pub fn instance_port(name: &str) -> u16 {
 }
 
 /// Append a line to `data\app.log` (diagnostics for things that fail silently).
-fn applog(msg: &str) {
+pub(crate) fn applog(msg: &str) {
     if let Some(cfg) = crate::config::read_embedded() {
         let p = cfg.data_dir().join("app.log");
         if std::fs::metadata(&p)
@@ -1274,6 +1276,7 @@ fn make_tab(
         use wry::WebViewBuilderExtWindows;
         b = b.with_profile_name(format!("account{account}"));
     }
+    let b = b.with_initialization_script(include_str!("viola_notifications.js"));
     let b = match user_js {
         Some(js) => b.with_initialization_script(js),
         None => b,
@@ -1929,6 +1932,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     );
     let m_shortcut = MenuItem::new("Create desktop shortcut", true, None);
     let m_settings = item("Settings…", "Ctrl+,", true);
+    #[cfg(windows)]
+    let m_notifications = MenuItem::new("Website notifications…", true, None);
     let m_folder = MenuItem::new("Open app folder", true, None);
     let m_clear = MenuItem::new("Clear data && log out", true, None);
     let m_lock = item("Lock now", "Ctrl+Shift+L", true);
@@ -1952,6 +1957,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     ] {
         actions.insert(id.clone(), a);
     }
+    #[cfg(windows)]
+    actions.insert(m_notifications.id().clone(), Action::Notifications);
     let sep = PredefinedMenuItem::separator;
     let (s1, s2, s3, s4, s5, s6) = (sep(), sep(), sep(), sep(), sep(), sep());
     // Grouped: window · tabs · settings & security · extensions · desktop · data · quit
@@ -1965,6 +1972,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         &m_reload,
         &s2,
         &m_settings,
+        #[cfg(windows)]
+        &m_notifications,
         &m_lock,
         &m_lockset,
         &s3,
@@ -2866,6 +2875,13 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 UserEvent::Tick => {
                     sleep_idle_tabs(&tabs, active, cfg.sleep_tabs_after);
+                    if !locked {
+                        for t in &tabs {
+                            if !t.asleep.get() && host_of(&t.url).as_deref() == Some("workspace.violakrd.com") {
+                                let _ = t.view.evaluate_script("window.__rpViolaPoll && window.__rpViolaPoll()");
+                            }
+                        }
+                    }
                     if !locked
                         && pin.is_some()
                         && lock_timeout > 0
@@ -3318,6 +3334,16 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             crate::pack::create_shortcut(&exe, &cfg.name);
                         }
                     }
+                    #[cfg(windows)]
+                    Action::Notifications => {
+                        if !locked {
+                            if let Some(t) = tabs.get(active) {
+                                if let Err(e) = crate::permissions::notification_settings(&t.view) {
+                                    applog(&format!("notification settings: {e}"));
+                                }
+                            }
+                        }
+                    }
                     Action::SettingsJson => open_settings(settings.as_deref()),
                     Action::Settings => {
                         if locked {
@@ -3607,6 +3633,10 @@ fn sleep_idle_tabs(tabs: &[Tab], active: usize, minutes: u64) {
     }
     for (i, t) in tabs.iter().enumerate() {
         if i == active || t.asleep.get() || t.seen.get().elapsed().as_secs() < minutes * 60 {
+            continue;
+        }
+        // Viola's Web Push fallback runs while the app is open, including background tabs.
+        if host_of(&t.url).as_deref() == Some("workspace.violakrd.com") {
             continue;
         }
         #[cfg(target_os = "linux")]

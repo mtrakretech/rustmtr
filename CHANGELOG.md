@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.17
+- Windows: change the current site's saved notification permission directly from the app menu, without clearing login data; log native notification delivery events.
+- Viola Workspace: when Web Push cannot subscribe, poll its existing authenticated inbox while the unlocked app stays open and display real website notifications with title, body and icon. A native push subscription takes priority. No background delivery while the process is closed.
+
 ## v1.1.16
 - Packed app tabs prompt for notifications, camera, microphone, location and other permissions exposed by the web engine.
 - Enable WebKitGTK media capture; replace unconditional Windows clipboard access with a permission prompt.
