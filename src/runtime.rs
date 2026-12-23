@@ -748,7 +748,8 @@ const PAGE_JS: &str = r#"
   window.addEventListener('keydown', (e) => { if (e.key === 'Control') zArm(); }, true);
   window.addEventListener('keyup', (e) => { if (e.key === 'Control') zOff(); }, true);
   window.addEventListener('blur', zOff);
-  window.addEventListener('mousemove', (e) => { if (e.ctrlKey) zArm(); }, { passive: true, capture: true });
+  window.addEventListener('mousemove', (e) => { if (e.ctrlKey) zArm(); else zOff(); }, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', zOff);
   // Mouse at the top edge -> show the floating toolbar.
   let hv = 0;
   // Back in the page well below the toolbar → hide it (the toolbar's own mouseleave can be missed
@@ -1222,6 +1223,14 @@ fn build_child_layer(b: WebViewBuilder, window: &Window, top: bool) -> wry::Resu
             .find(|f| (f.upcast_ref::<gtk::Widget>() != base.as_ref().unwrap()) == top)
             .expect("rustpake layer");
         let v = b.build_gtk(&fixed)?;
+        if std::path::Path::new("/proc/driver/nvidia").exists()
+            && std::env::var_os("RUSTPAKE_GPU").is_none()
+        {
+            use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+            if let Some(settings) = WebViewExt::settings(&v.webview()) {
+                settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+            }
+        }
         // tao's window.set_visible(true) calls show_all(), which would reveal hidden views
         // (settings / lock overlays, inactive tabs). Only explicit set_visible shows them.
         v.webview().set_no_show_all(true);
@@ -1284,6 +1293,10 @@ fn make_tab(
     let mut b = base_builder(web, c)
         .with_bounds(bounds)
         .with_initialization_script(init);
+    #[cfg(target_os = "linux")]
+    {
+        b = b.with_initialization_script_for_main_only(include_str!("webkit_scroll.js"), false);
+    }
     #[cfg(not(target_os = "linux"))]
     {
         b = b.with_url(url);
@@ -1705,6 +1718,60 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         wb = wb.with_window_icon(Icon::from_rgba(rgba.clone(), *w, *h).ok());
     }
     let window = wb.build(&event_loop)?;
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        use tao::platform::unix::WindowExtUnix;
+        // GTK may omit _NET_WM_ICON on windows created while hidden. Explicitly set
+        // the launcher PNG before mapping, including apps launched in background mode.
+        if let Ok(exe) = std::env::current_exe() {
+            let icon = crate::pack::ensure_desktop_icon(&exe);
+            let _ = window.gtk_window().set_icon_from_file(icon);
+        }
+        // Match the existing installed .desktop file, even for names with spaces.
+        use gtk::glib::translate::ToGlibPtr;
+        let wmclass =
+            std::ffi::CString::new(format!("rustpake-{}", crate::pack::safe_name(&cfg.name)))
+                .unwrap();
+        unsafe {
+            gtk::ffi::gtk_window_set_wmclass(
+                window
+                    .gtk_window()
+                    .upcast_ref::<gtk::Window>()
+                    .to_glib_none()
+                    .0,
+                wmclass.as_ptr(),
+                wmclass.as_ptr(),
+            );
+        }
+        // Refresh only an existing launcher, preserving the user's shortcut choice.
+        if let Some(apps) = dirs::data_dir() {
+            let launcher = apps.join("applications").join(format!(
+                "rustpake-{}.desktop",
+                crate::pack::safe_name(&cfg.name)
+            ));
+            if let Ok(entry) = std::fs::read_to_string(&launcher) {
+                let updated = entry
+                    .lines()
+                    .map(|line| {
+                        if line.starts_with("StartupWMClass=") {
+                            format!(
+                                "StartupWMClass=rustpake-{}",
+                                crate::pack::safe_name(&cfg.name)
+                            )
+                        } else {
+                            line.to_string()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(&char::from(10).to_string())
+                    + &char::from(10).to_string();
+                if updated != entry {
+                    let _ = std::fs::write(&launcher, updated);
+                }
+            }
+        }
+    }
     // Centre every launch (`center`), or when the saved position is off-screen (monitor unplugged,
     // resolution changed). Uses the size we asked for: before the window is shown GTK/X11 report a
     // bogus outer size, and resizing to it made the window come back smaller / wider every launch.
@@ -3058,6 +3125,14 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         window.set_visible(true);
                         window.set_minimized(false);
                         window.set_focus();
+                        #[cfg(target_os = "linux")]
+                        {
+                            use gtk::prelude::*;
+                            use tao::platform::unix::WindowExtUnix;
+                            if let Ok(exe) = std::env::current_exe() {
+                                let _ = window.gtk_window().set_icon_from_file(crate::pack::ensure_desktop_icon(&exe));
+                            }
+                        }
                     }
                     Action::NewAccountTab => {
                         // Smallest account number not open right now (its saved login comes back).

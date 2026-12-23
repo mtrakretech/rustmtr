@@ -445,7 +445,7 @@ pub fn safe_name(name: &str) -> String {
 
 /// Linux `.desktop` launcher for an app (icon = `<app dir>/<Name>.png`, written here).
 #[cfg(not(windows))]
-pub fn desktop_entry(exe: &std::path::Path, name: &str) -> String {
+pub fn ensure_desktop_icon(exe: &std::path::Path) -> PathBuf {
     let dir = exe.parent().unwrap_or(std::path::Path::new("."));
     let icon = dir.join(format!(
         "{}.png",
@@ -458,13 +458,20 @@ pub fn desktop_entry(exe: &std::path::Path, name: &str) -> String {
             .unwrap_or_else(brand_icon);
         let _ = img.save_with_format(&icon, image::ImageFormat::Png);
     }
+    icon
+}
+
+#[cfg(not(windows))]
+pub fn desktop_entry(exe: &std::path::Path, name: &str) -> String {
+    let dir = exe.parent().unwrap_or(std::path::Path::new("."));
+    let icon = ensure_desktop_icon(exe);
     let q = |p: &std::path::Path| format!("\"{}\"", p.display().to_string().replace('"', "\\\""));
     format!(
         "[Desktop Entry]\nType=Application\nName={name}\nExec={}\nPath={}\nIcon={}\nTerminal=false\nCategories=Network;WebBrowser;\nStartupWMClass={}\n",
         q(exe),
         dir.display(),
         icon.display(),
-        exe.file_stem().unwrap_or_default().to_string_lossy()
+        format!("rustpake-{}", safe_name(name))
     )
 }
 

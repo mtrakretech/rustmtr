@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.20
+- Linux NVIDIA: use CPU rasterization and disable hardware acceleration for packed web views to avoid SkiaGPUWorker EGL crashes; set RUSTPAKE_GPU=1 to opt back in.
+- Viola: repair dropped vertical wheel chaining in nested scrolling areas and same-origin calendar frames.
+- Linux: associate app windows with their existing desktop launcher so the website icon appears in the taskbar; restore icon on reopening.
+
 ## v1.1.19
 - Viola: request desktop notification permission independently of unsupported Web Push; add a preview test using the newest unread announcement.
 - Linux: add a Viola notification permission menu, remember the explicit choice per profile, and initialize it before page navigation without clearing login data.

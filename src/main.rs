@@ -36,6 +36,13 @@ fn main() {
     // decoders. (WEBKIT_DISABLE_DMABUF_RENDERER is NOT used: it segfaults the app.)
     #[cfg(target_os = "linux")]
     if std::path::Path::new("/proc/driver/nvidia").exists() {
+        // NVIDIA EGL crashes in WebKit 2.52's SkiaGPUWorker even without video.
+        // CPU rasterization avoids that driver path while retaining normal compositing.
+        if std::env::var_os("RUSTPAKE_GPU").is_none()
+            && std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_none()
+        {
+            std::env::set_var("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1");
+        }
         if std::env::var_os("WEBKIT_GST_DISABLE_GL_SINK").is_none() {
             std::env::set_var("WEBKIT_GST_DISABLE_GL_SINK", "1");
         }
