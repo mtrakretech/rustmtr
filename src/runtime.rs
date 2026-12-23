@@ -587,6 +587,43 @@ fn load_icon(png: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((img.into_raw(), w, h))
 }
 
+#[cfg(target_os = "linux")]
+fn set_linux_window_icon(window: &Window) {
+    use gtk::{gdk, prelude::*};
+    use tao::platform::unix::WindowExtUnix;
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let path = crate::pack::ensure_desktop_icon(&exe);
+    let gtk_window = window.gtk_window();
+    let _ = gtk_window.set_icon_from_file(&path);
+    let Ok(img) = image::open(path) else { return };
+    let img = img
+        .resize(128, 128, image::imageops::FilterType::Lanczos3)
+        .into_rgba8();
+    let mut pixels: Vec<std::os::raw::c_ulong> = vec![img.width() as _, img.height() as _];
+    pixels.extend(
+        img.pixels()
+            .map(|p| u32::from_be_bytes([p[3], p[0], p[1], p[2]]) as std::os::raw::c_ulong),
+    );
+    let apply = move |w: &gtk::ApplicationWindow| {
+        if let Some(gdk_window) = w.window() {
+            if gdk_window.display().type_().name() == "GdkX11Display" {
+                gdk::property_change(
+                    &gdk_window,
+                    &gdk::Atom::intern("_NET_WM_ICON"),
+                    &gdk::Atom::intern("CARDINAL"),
+                    32,
+                    gdk::PropMode::Replace,
+                    gdk::ChangeData::ULongs(&pixels),
+                );
+            }
+        }
+    };
+    apply(&gtk_window);
+    gtk_window.connect_map(move |w| apply(w));
+}
+
 /// Keyboard shortcuts: (action, default keys, label). Keys are "Ctrl+Alt+Shift+Key", several split by " / ".
 pub const KEYS: &[(&str, &str, &str)] = &[
     ("newtab", "Ctrl+T", "New tab"),
@@ -1724,10 +1761,7 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         use tao::platform::unix::WindowExtUnix;
         // GTK may omit _NET_WM_ICON on windows created while hidden. Explicitly set
         // the launcher PNG before mapping, including apps launched in background mode.
-        if let Ok(exe) = std::env::current_exe() {
-            let icon = crate::pack::ensure_desktop_icon(&exe);
-            let _ = window.gtk_window().set_icon_from_file(icon);
-        }
+        set_linux_window_icon(&window);
         // Match the existing installed .desktop file, even for names with spaces.
         use gtk::glib::translate::ToGlibPtr;
         let wmclass =
@@ -3125,14 +3159,6 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         window.set_visible(true);
                         window.set_minimized(false);
                         window.set_focus();
-                        #[cfg(target_os = "linux")]
-                        {
-                            use gtk::prelude::*;
-                            use tao::platform::unix::WindowExtUnix;
-                            if let Ok(exe) = std::env::current_exe() {
-                                let _ = window.gtk_window().set_icon_from_file(crate::pack::ensure_desktop_icon(&exe));
-                            }
-                        }
                     }
                     Action::NewAccountTab => {
                         // Smallest account number not open right now (its saved login comes back).

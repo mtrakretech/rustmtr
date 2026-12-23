@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.21
+- Viola on Linux: replace racing wheel fallback with one immediate scroll per uncancelled vertical event; preserve nested containers, horizontal and zoom gestures.
+- Linux X11/XWayland: explicitly publish the website icon as _NET_WM_ICON on window mapping, retaining the existing launcher association.
+
 ## v1.1.20
 - Linux NVIDIA: use CPU rasterization and disable hardware acceleration for packed web views to avoid SkiaGPUWorker EGL crashes; set RUSTPAKE_GPU=1 to opt back in.
 - Viola: repair dropped vertical wheel chaining in nested scrolling areas and same-origin calendar frames.

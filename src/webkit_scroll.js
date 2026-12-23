@@ -1,34 +1,32 @@
-// WebKitGTK occasionally drops vertical wheel chaining in Viola's nested scroll
-// containers because the site installs a permanent non-passive horizontal listener.
-// Let the site's handlers and native scrolling run first; only repair an unhandled,
-// stationary vertical scroll. Never override cancelled gestures, zoom or horizontal scroll.
+// Viola's calendar is a same-origin iframe. WebKitGTK can drop wheel chaining,
+// and its smooth-scroll CSS restarts an animation on each manual scrollTop write.
+// Handle uncancelled vertical wheel events once, synchronously, with instant movement.
 (() => {
   if (location.origin !== 'https://workspace.violakrd.com') return;
-  window.addEventListener('wheel', event => {
-    if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
-    const candidates = [];
-    for (let el of event.composedPath()) {
-      if (!(el instanceof HTMLElement)) continue;
-      const style = getComputedStyle(el);
-      if (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 2) {
-        candidates.push([el, el.scrollTop]);
-        if (style.overscrollBehaviorY !== 'auto') break;
-      }
-    }
+  function scroll(event) {
+    if (event.defaultPrevented || !event.cancelable || event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    const delta = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? innerHeight : 1);
     const root = document.scrollingElement;
-    if (root && !candidates.some(([el]) => el === root) && root.scrollHeight > root.clientHeight + 2 && !/hidden|clip/.test(getComputedStyle(root).overflowY)) {
-      candidates.push([root, root.scrollTop]);
-    }
-    if (!candidates.length) return;
-    requestAnimationFrame(() => {
-      if (event.defaultPrevented || candidates.some(([el, top]) => el.scrollTop !== top)) return;
-      const delta = event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? innerHeight : 1);
-      for (const [el, top] of candidates) {
-        if (delta > 0 ? top < el.scrollHeight - el.clientHeight - 1 : top > 0) {
-          el.scrollTop += delta;
-          break;
-        }
+    const nodes = event.composedPath().filter(el => el instanceof HTMLElement);
+    if (root && !nodes.includes(root)) nodes.push(root);
+    for (const el of nodes) {
+      const style = getComputedStyle(el);
+      if (el !== root && !/^(auto|scroll|overlay)$/.test(style.overflowY)) continue;
+      if (el === root && /hidden|clip/.test(style.overflowY)) continue;
+      const max = el.scrollHeight - el.clientHeight;
+      if (max <= 1) continue;
+      const before = el.scrollTop;
+      const next = Math.max(0, Math.min(max, before + delta));
+      if (next !== before) {
+        event.preventDefault();
+        el.scrollTo({top:next,behavior:'instant'});
+        return;
       }
-    });
-  }, {passive:true});
+      if (style.overscrollBehaviorY !== 'auto') return;
+    }
+  }
+  // Register last, so controls with their own wheel handling get first refusal.
+  const install = () => window.addEventListener('wheel', scroll, {passive:false});
+  if (document.readyState === 'complete') install();
+  else window.addEventListener('load', install, {once:true});
 })();
