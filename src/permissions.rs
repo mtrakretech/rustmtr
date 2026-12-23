@@ -1,0 +1,171 @@
+//! Native permission prompts for packed website tabs.
+use wry::WebView;
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use std::cell::RefCell;
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use windows::core::PWSTR;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    use wry::WebViewExtWindows;
+
+    thread_local! {
+        static PENDING: RefCell<Vec<Box<dyn FnOnce()>>> = RefCell::new(Vec::new());
+    }
+
+    // Modal dialogs must run outside WebView2's COM event callback.
+    pub fn drain() {
+        let pending = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
+        for f in pending {
+            f();
+        }
+    }
+
+    fn label(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
+        Some(match kind {
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => "use your microphone",
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA => "use your camera",
+            COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => "access your location",
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => "show notifications",
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "read your clipboard",
+            COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => "access local fonts",
+            COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS => "access device sensors",
+            COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => "access MIDI devices",
+            COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => {
+                "download multiple files automatically"
+            }
+            COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => "read or write selected files",
+            COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => "autoplay media",
+            COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => "manage windows and displays",
+            _ => return None,
+        })
+    }
+
+    pub fn attach(view: &WebView, wake: impl Fn() + 'static) -> windows::core::Result<()> {
+        unsafe {
+            view.webview().add_PermissionRequested(
+                &webview2_com::PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                    args.PermissionKind(&mut kind)?;
+                    let Some(label) = label(kind) else {
+                        return Ok(());
+                    };
+                    let mut uri = PWSTR::null();
+                    args.Uri(&mut uri)?;
+                    let uri = webview2_com::take_pwstr(uri);
+                    let deferral = args.GetDeferral()?;
+                    PENDING.with(|p| {
+                        p.borrow_mut().push(Box::new(move || {
+                            let title: Vec<u16> =
+                                "Website permission".encode_utf16().chain([0]).collect();
+                            let message: Vec<u16> = format!(
+                                "{uri}
+
+Allow this site to {label}?"
+                            )
+                            .encode_utf16()
+                            .chain([0])
+                            .collect();
+                            let allow = MessageBoxW(
+                                std::ptr::null_mut(),
+                                message.as_ptr(),
+                                title.as_ptr(),
+                                MB_YESNO
+                                    | MB_ICONQUESTION
+                                    | MB_DEFBUTTON2
+                                    | MB_SETFOREGROUND
+                                    | MB_TOPMOST,
+                            ) == IDYES;
+                            let _ = args.SetState(if allow {
+                                COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                            } else {
+                                COREWEBVIEW2_PERMISSION_STATE_DENY
+                            });
+                            let _ = deferral.Complete();
+                        }))
+                    });
+                    wake();
+                    Ok(())
+                })),
+                &mut 0,
+            )
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use platform::{attach, drain};
+
+#[cfg(target_os = "linux")]
+pub fn attach(view: &WebView) {
+    use gtk::prelude::*;
+    use webkit2gtk::SettingsExt;
+    use webkit2gtk::*;
+    use wry::WebViewExtUnix;
+
+    let web = view.webview();
+    if let Some(settings) = WebViewExt::settings(&web) {
+        settings.set_enable_media_stream(true);
+        settings.set_enable_webrtc(true);
+    }
+    web.connect_permission_request(|web, request| {
+        let action = if let Some(media) = request.downcast_ref::<UserMediaPermissionRequest>() {
+            match (media.is_for_audio_device(), media.is_for_video_device()) {
+                (true, true) => "use your microphone and camera".into(),
+                (true, false) => "use your microphone".into(),
+                (false, true) => "use your camera".into(),
+                (false, false) => "capture your screen".into(),
+            }
+        } else if request.is::<NotificationPermissionRequest>() {
+            "show notifications".into()
+        } else if request.is::<GeolocationPermissionRequest>() {
+            "access your location".into()
+        } else if request.is::<PointerLockPermissionRequest>() {
+            "lock your mouse pointer".into()
+        } else if request.is::<DeviceInfoPermissionRequest>() {
+            "access media device information".into()
+        } else if request.is::<MediaKeySystemPermissionRequest>() {
+            "access protected media".into()
+        } else if let Some(storage) = request.downcast_ref::<WebsiteDataAccessPermissionRequest>() {
+            format!(
+                "let {} access its website data on {}",
+                storage.requesting_domain().unwrap_or_default(),
+                storage.current_domain().unwrap_or_default()
+            )
+        } else {
+            format!("use {}", request.type_().name())
+        };
+        let page = web.uri().unwrap_or_default();
+        let parent = web
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok());
+        let dialog = gtk::MessageDialog::new(
+            parent.as_ref(),
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Question,
+            gtk::ButtonsType::None,
+            &format!(
+                "Page: {page}
+
+Allow this page or an embedded site to {action}?"
+            ),
+        );
+        dialog.set_title("Website permission");
+        dialog.add_button("Deny", gtk::ResponseType::No);
+        dialog.add_button("Allow", gtk::ResponseType::Yes);
+        dialog.set_default_response(gtk::ResponseType::No);
+        let request = request.clone();
+        dialog.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Yes {
+                request.allow();
+            } else {
+                request.deny();
+            }
+            dialog.close();
+        });
+        dialog.show_all();
+        true
+    });
+}

@@ -14,6 +14,8 @@ mod ext;
 mod extlinux;
 mod gui;
 mod pack;
+#[cfg(any(windows, target_os = "linux"))]
+mod permissions;
 mod runtime;
 mod wv2;
 

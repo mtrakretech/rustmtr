@@ -184,6 +184,8 @@ enum UserEvent {
     #[cfg_attr(windows, allow(dead_code))]
     Relayout(tao::window::WindowId),
     Show,
+    #[cfg(windows)]
+    PermissionPrompt,
     /// IPC from the toolbar (tab = None) or a tab's page.
     Ipc {
         tab: Option<u32>,
@@ -1075,7 +1077,6 @@ struct Ctx<'a> {
 fn base_builder<'a>(web: &'a mut WebContext, c: &Ctx) -> WebViewBuilder<'a> {
     let mut b = WebViewBuilder::new_with_web_context(web)
         .with_devtools(c.cfg.devtools)
-        .with_clipboard(true)
         .with_autoplay(true);
     if let Some(ua) = &c.cfg.user_agent {
         b = b.with_user_agent(ua);
@@ -1351,6 +1352,17 @@ fn make_tab(
         true
     });
     let view = build_child(b, window)?;
+    #[cfg(windows)]
+    {
+        let proxy = c.proxy.clone();
+        if let Err(e) = crate::permissions::attach(&view, move || {
+            let _ = proxy.send_event(UserEvent::PermissionPrompt);
+        }) {
+            applog(&format!("permission handler: {e}"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    crate::permissions::attach(&view);
     // Linux: wry's navigation handler also fires for every iframe (ads, Google sign-in helper
     // frames), which sent those to the browser and broke YouTube sign-in. Only real link clicks
     // in the page count; redirects and iframes stay inside.
@@ -2158,6 +2170,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     UserEvent::Show => todo.push(Action::Show),
+                    #[cfg(windows)]
+                    UserEvent::PermissionPrompt => crate::permissions::drain(),
                     UserEvent::NewTab(url, acc) => {
                         allow_host(&internal, &url);
                         let account = if cfg.multi_account {

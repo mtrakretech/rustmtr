@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.16
+- Packed app tabs prompt for notifications, camera, microphone, location and other permissions exposed by the web engine.
+- Enable WebKitGTK media capture; replace unconditional Windows clipboard access with a permission prompt.
+
 ## v1.1.15
 - Check GitHub Releases when the packer starts and automatically install a newer Windows build.
 - Preserve packed app behavior: app-data executables do not replace themselves with the packer.
