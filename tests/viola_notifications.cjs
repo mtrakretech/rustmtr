@@ -6,7 +6,7 @@ const script = fs.readFileSync('src/viola_notifications.js', 'utf8');
   let items = [{id:1,title:'old'}], now = 15000, subscription = null, account = 42;
   const shown = [], storage = new Map();
   class Notification { static permission = 'granted'; constructor(title, options) { shown.push({title,options}); } }
-  const ctx = {location:{origin:'https://workspace.violakrd.com'}, Notification,
+  const ctx = {location:{origin:'https://workspace.violakrd.com'}, Notification, document:{addEventListener(){}},
     navigator:{serviceWorker:{getRegistration:async()=>({pushManager:{getSubscription:async()=>subscription}})}},
     Date:{now:()=>now}, console, localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
     fetch:async path=>({ok:true,json:async()=>path.endsWith('/session')?{user:account?{id:account}:null}:{items}})};

@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.19
+- Viola: request desktop notification permission independently of unsupported Web Push; add a preview test using the newest unread announcement.
+- Linux: add a Viola notification permission menu, remember the explicit choice per profile, and initialize it before page navigation without clearing login data.
+
 ## v1.1.18
 - Background notifications mode keeps the browser alive after the window closes, including restored tabs. Enabled by default for Viola Workspace, configurable for other apps. Explicit Quit completely stops it.
 - Start-on-login can launch the notification process in the background without opening a window. Reopening the app focuses its existing profile rather than creating a duplicate process.

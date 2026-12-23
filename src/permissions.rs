@@ -160,13 +160,30 @@ Allow this site to {label}?"
 pub use platform::{attach, drain, notification_settings};
 
 #[cfg(target_os = "linux")]
-pub fn attach(view: &WebView) {
+pub fn attach(view: &WebView, profile: std::path::PathBuf) {
     use gtk::prelude::*;
     use webkit2gtk::SettingsExt;
     use webkit2gtk::*;
     use wry::WebViewExtUnix;
 
     let web = view.webview();
+    // WebKitGTK leaves persistence of desktop notification permissions to its host.
+    // Store only explicit settings for Viola's exact first-party origin.
+    let saved = profile.join("viola-notification-permission");
+    if let Some(context) = web.context() {
+        use webkit2gtk::WebContextExt;
+        let file = saved.clone();
+        let initialize = move |context: &webkit2gtk::WebContext| {
+            let origin = SecurityOrigin::for_uri("https://workspace.violakrd.com");
+            match std::fs::read_to_string(&file).as_deref() {
+                Ok("allow") => context.initialize_notification_permissions(&[&origin], &[]),
+                Ok("deny") => context.initialize_notification_permissions(&[], &[&origin]),
+                _ => {}
+            }
+        };
+        initialize(&context);
+        context.connect_initialize_notification_permissions(initialize);
+    }
     if let Some(settings) = WebViewExt::settings(&web) {
         settings.set_enable_media_stream(true);
         settings.set_enable_webrtc(true);
@@ -229,4 +246,34 @@ Allow this page or an embedded site to {action}?"
         dialog.show_all();
         true
     });
+}
+
+#[cfg(target_os = "linux")]
+pub fn notification_settings(view: &WebView, profile: &std::path::Path) -> Result<bool, String> {
+    use gtk::prelude::*;
+    use wry::WebViewExtUnix;
+    let url = view.url().map_err(|e| e.to_string())?;
+    if !url.starts_with("https://workspace.violakrd.com/") {
+        return Err("Open Viola Workspace first".into());
+    }
+    let parent = view
+        .webview()
+        .toplevel()
+        .and_then(|w| w.downcast::<gtk::Window>().ok());
+    let dialog = gtk::MessageDialog::new(parent.as_ref(), gtk::DialogFlags::MODAL, gtk::MessageType::Question, gtk::ButtonsType::None, "Allow notifications from https://workspace.violakrd.com? The app will restart without clearing your login.");
+    dialog.set_title("Website notifications");
+    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+    dialog.add_button("Block", gtk::ResponseType::No);
+    dialog.add_button("Allow", gtk::ResponseType::Yes);
+    dialog.set_default_response(gtk::ResponseType::Cancel);
+    let result = dialog.run();
+    dialog.close();
+    let value = match result {
+        gtk::ResponseType::Yes => "allow",
+        gtk::ResponseType::No => "deny",
+        _ => return Ok(false),
+    };
+    std::fs::write(profile.join("viola-notification-permission"), value)
+        .map_err(|e| e.to_string())?;
+    Ok(true)
 }

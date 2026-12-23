@@ -6,6 +6,16 @@
   let busy = false, user = null, seen = new Set(), baseline = false;
   let nativePush = false;
   let lastPoll = 0;
+  // Viola's Web Push setup exits early on engines without PushManager. A real user
+  // gesture is still needed to grant ordinary Web Notification permission.
+  document.addEventListener('click', event => {
+    if (!event.isTrusted || Notification.permission !== 'default') return;
+    const button = event.target instanceof Element && event.target.closest('button');
+    if (!button || !/^Enable (Notifications|notifications on this device|device alerts)$/i.test(button.textContent.trim())) return;
+    Notification.requestPermission().then(permission => {
+      if (permission === 'granted') { void poll(); window.dispatchEvent(new Event('focus')); }
+    }).catch(console.debug);
+  }, true);
   async function poll() {
     if (Notification.permission !== 'granted') { baseline = false; seen.clear(); return; }
     if (busy || Date.now() - lastPoll < 14000) return;
@@ -49,4 +59,16 @@
   }
   // The host also calls this every 15 seconds, including when minimized.
   Object.defineProperty(window, '__rpViolaPoll', {value:poll});
+  // User-triggered test: replay the newest unread announcement without marking it read.
+  Object.defineProperty(window, '__rpViolaPreview', {value:async () => {
+    if (Notification.permission !== 'granted') return 'Permission not granted';
+    const r = await fetch('/clients-calendar/workspace/notifications/inbox', {credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+    if (!r.ok) return 'Inbox unavailable';
+    const {items} = await r.json();
+    const item = items?.find(i => !i.read_at);
+    if (!item) return 'No unread announcements';
+    const n = new Notification(String(item.title || 'Viola Workspace'), {body:String(item.body || ''),icon:'/viola-app-192-v2.png',dir:'auto',tag:'rustpake-preview'});
+    n.onclick = () => {n.close();window.focus();location.href='/?notifications=1';};
+    return 'Preview requested';
+  }});
 })();

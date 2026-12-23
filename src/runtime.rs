@@ -288,8 +288,8 @@ enum Action {
     Shortcut,
     Settings,
     SettingsJson,
-    #[cfg(windows)]
     Notifications,
+    NotificationPreview,
     Folder,
     ClearData,
     Quit,
@@ -1278,11 +1278,16 @@ fn make_tab(
     } else {
         web
     };
+    #[cfg(target_os = "linux")]
+    let profile = web.data_directory().unwrap_or(Path::new(".")).to_path_buf();
     #[allow(unused_mut)]
     let mut b = base_builder(web, c)
-        .with_url(url)
         .with_bounds(bounds)
         .with_initialization_script(init);
+    #[cfg(not(target_os = "linux"))]
+    {
+        b = b.with_url(url);
+    }
     #[cfg(windows)]
     if account > 0 {
         use wry::WebViewBuilderExtWindows;
@@ -1377,7 +1382,7 @@ fn make_tab(
         }
     }
     #[cfg(target_os = "linux")]
-    crate::permissions::attach(&view);
+    crate::permissions::attach(&view, profile);
     // Linux: wry's navigation handler also fires for every iframe (ads, Google sign-in helper
     // frames), which sent those to the browser and broke YouTube sign-in. Only real link clicks
     // in the page count; redirects and iframes stay inside.
@@ -1389,10 +1394,9 @@ fn make_tab(
             URIRequestExt, WebViewExt,
         };
         use wry::WebViewExtUnix;
-        // Extension content scripts: added after the view started loading → load again.
-        if crate::extlinux::attach_tab(&view.webview()) {
-            view.webview().load_uri(url);
-        }
+        // Install permission handlers and extension scripts before navigating the first page.
+        crate::extlinux::attach_tab(&view.webview());
+        view.webview().load_uri(url);
         // A crashed web process leaves the last frame on screen (looks frozen): log it and
         // reload the page (at most a few times in a row).
         {
@@ -1950,8 +1954,12 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     );
     let m_shortcut = MenuItem::new("Create desktop shortcut", true, None);
     let m_settings = item("Settings…", "Ctrl+,", true);
-    #[cfg(windows)]
     let m_notifications = MenuItem::new("Website notifications…", true, None);
+    let m_notification_preview = MenuItem::new(
+        "Test Viola notification preview",
+        host_of(&cfg.url).as_deref() == Some("workspace.violakrd.com"),
+        None,
+    );
     let m_folder = MenuItem::new("Open app folder", true, None);
     let m_clear = MenuItem::new("Clear data && log out", true, None);
     let m_lock = item("Lock now", "Ctrl+Shift+L", true);
@@ -1983,8 +1991,11 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
     ] {
         actions.insert(id.clone(), a);
     }
-    #[cfg(windows)]
     actions.insert(m_notifications.id().clone(), Action::Notifications);
+    actions.insert(
+        m_notification_preview.id().clone(),
+        Action::NotificationPreview,
+    );
     let sep = PredefinedMenuItem::separator;
     let (s1, s2, s3, s4, s5, s6) = (sep(), sep(), sep(), sep(), sep(), sep());
     // Grouped: window · tabs · settings & security · extensions · desktop · data · quit
@@ -1998,8 +2009,8 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
         &m_reload,
         &s2,
         &m_settings,
-        #[cfg(windows)]
         &m_notifications,
+        &m_notification_preview,
         &m_lock,
         &m_lockset,
         &s3,
@@ -3372,12 +3383,29 @@ pub fn run(cfg: AppConfig) -> Result<(), Box<dyn std::error::Error>> {
                             crate::pack::create_shortcut(&exe, &cfg.name);
                         }
                     }
-                    #[cfg(windows)]
+                    Action::NotificationPreview => {
+                        if !locked {
+                            if let Some(t) = tabs.get(active) {
+                                let _ = t.view.evaluate_script("window.__rpViolaPreview && window.__rpViolaPreview().then(console.info)");
+                            }
+                        }
+                    }
                     Action::Notifications => {
                         if !locked {
                             if let Some(t) = tabs.get(active) {
+                                #[cfg(windows)]
                                 if let Err(e) = crate::permissions::notification_settings(&t.view) {
                                     applog(&format!("notification settings: {e}"));
+                                }
+                                #[cfg(target_os = "linux")]
+                                {
+                                    let mut profile = data_dir.join("profile");
+                                    if t.account > 0 { profile = profile.join(format!("account{}", t.account)); }
+                                    match crate::permissions::notification_settings(&t.view, &profile) {
+                                        Ok(true) => restart(),
+                                        Ok(false) => (),
+                                        Err(e) => applog(&format!("notification settings: {e}")),
+                                    }
                                 }
                             }
                         }
